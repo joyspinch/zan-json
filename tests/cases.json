@@ -1,0 +1,142 @@
+{
+  "json_at_bounds": {
+    "arc": true,
+    "out": "tests/conformance/json_at_bounds.out",
+    "src": "tests/conformance/json_at_bounds.zan"
+  },
+  "json_attribute_advanced": {
+    "arc": true,
+    "out": "tests/conformance/json_attribute_advanced.out",
+    "src": "tests/conformance/json_attribute_advanced.zan"
+  },
+  "json_attribute_mapping": {
+    "arc": true,
+    "out": "tests/conformance/json_attribute_mapping.out",
+    "src": "tests/conformance/json_attribute_mapping.zan"
+  },
+  "json_contract": {
+    "arc": true,
+    "out": "tests/conformance/json_contract.out",
+    "src": "tests/conformance/json_contract.zan"
+  },
+  "json_depth": {
+    "arc": true,
+    "out": "tests/conformance/json_depth.out",
+    "src": "tests/conformance/json_depth.zan"
+  },
+  "json_direct_deserialize": {
+    "arc": true,
+    "out": "tests/conformance/json_direct_deserialize.out",
+    "src": "tests/conformance/json_direct_deserialize.zan"
+  },
+  "json_entity_mapping": {
+    "arc": true,
+    "out": "tests/conformance/json_entity_mapping.out",
+    "src": "tests/conformance/json_entity_mapping.zan"
+  },
+  "json_errors": {
+    "arc": true,
+    "out": "tests/conformance/json_errors.out",
+    "src": "tests/conformance/json_errors.zan"
+  },
+  "json_escape_output": {
+    "arc": true,
+    "out": "tests/conformance/json_escape_output.out",
+    "src": "tests/conformance/json_escape_output.zan"
+  },
+  "json_key_intern_scratch": {
+    "arc": true,
+    "out": "tests/conformance/json_key_intern_scratch.out",
+    "src": "tests/conformance/json_key_intern_scratch.zan"
+  },
+  "json_number_precision": {
+    "arc": true,
+    "out": "tests/conformance/json_number_precision.out",
+    "src": "tests/conformance/json_number_precision.zan"
+  },
+  "json_scoped_scratch": {
+    "arc": true,
+    "out": "tests/conformance/json_scoped_scratch.out",
+    "src": "tests/conformance/json_scoped_scratch.zan"
+  },
+  "json_serialization_roundtrip": {
+    "arc": true,
+    "out": "tests/conformance/json_serialization_roundtrip.out",
+    "src": "tests/conformance/json_serialization_roundtrip.zan"
+  },
+  "json_serializer_dict": {
+    "arc": true,
+    "out": "tests/conformance/json_serializer_dict.out",
+    "src": "tests/conformance/json_serializer_dict.zan"
+  },
+  "json_set_many_keys": {
+    "arc": true,
+    "out": "tests/conformance/json_set_many_keys.out",
+    "src": "tests/conformance/json_set_many_keys.zan"
+  },
+  "json_tape_roundtrip": {
+    "arc": true,
+    "out": "tests/conformance/json_tape_roundtrip.out",
+    "src": "tests/conformance/json_tape_roundtrip.zan"
+  },
+  "json_typed_list_serialize": {
+    "arc": true,
+    "out": "tests/conformance/json_typed_list_serialize.out",
+    "src": "tests/conformance/json_typed_list_serialize.zan"
+  },
+  "json_unicode_escape": {
+    "arc": true,
+    "out": "tests/conformance/json_unicode_escape.out",
+    "src": "tests/conformance/json_unicode_escape.zan"
+  },
+  "json_unterminated_escape": {
+    "arc": true,
+    "out": "tests/conformance/json_unterminated_escape.out",
+    "src": "tests/conformance/json_unterminated_escape.zan"
+  },
+  "json_value_mutation": {
+    "arc": true,
+    "out": "tests/conformance/json_value_mutation.out",
+    "src": "tests/conformance/json_value_mutation.zan"
+  },
+  "json_writer": {
+    "arc": true,
+    "out": "tests/conformance/json_writer.out",
+    "src": "tests/conformance/json_writer.zan"
+  },
+  "list_narrow_slots": {
+    "arc": true,
+    "out": "tests/conformance/list_narrow_slots.out",
+    "src": "tests/conformance/list_narrow_slots.zan"
+  },
+  "modern_suite": {
+    "arc": true,
+    "out": "tests/conformance/modern_suite.out",
+    "src": "tests/conformance/modern_suite.zan"
+  },
+  "null_cond_call_arc_leak": {
+    "arc": true,
+    "out": "tests/conformance/null_cond_call_arc_leak.out",
+    "src": "tests/conformance/null_cond_call_arc_leak.zan"
+  },
+  "publish_reflect_object_metadata": {
+    "arc": true,
+    "flags": [
+      "--publish",
+      "--no-check-leaks",
+      "--no-arc-guard"
+    ],
+    "out": "tests/conformance/publish_reflect_object_metadata.out",
+    "src": "tests/conformance/publish_reflect_object_metadata.zan"
+  },
+  "publish_reflect_signature_demand_late": {
+    "arc": true,
+    "flags": [
+      "--publish",
+      "--no-check-leaks",
+      "--no-arc-guard"
+    ],
+    "out": "tests/conformance/publish_reflect_signature_demand_late.out",
+    "src": "tests/conformance/publish_reflect_signature_demand_late.zan"
+  }
+}
