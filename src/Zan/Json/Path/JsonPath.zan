@@ -26,7 +26,7 @@ public class JsonPath {
         int n = path.Length;
         nint pp = (nint)path;
         // 快路径：无逗号时零分组切分，直接流式解析求值。
-        if (NativeMemory.Find(pp, 0, 44, n) < 0) {
+        if (Buffer.IndexOf(path, 0, n, (byte)44) < 0) {
             JsonPath.EvalSelector(root, path, pp, 0, n, out2);
             return out2;
         }
@@ -58,7 +58,7 @@ public class JsonPath {
         if (path == null || path.Length == 0) { return false; }
         int n = path.Length;
         nint pp = (nint)path;
-        if (NativeMemory.Find(pp, 0, 44, n) < 0) {
+        if (Buffer.IndexOf(path, 0, n, (byte)44) < 0) {
             return JsonPath.EvalFirstSingle(root, path, pp, 0, n) != null;
         }
         return JsonPath.Query(root, path).Count > 0;
@@ -69,7 +69,7 @@ public class JsonPath {
         if (path == null || path.Length == 0) { return dflt; }
         int n = path.Length;
         nint pp = (nint)path;
-        if (NativeMemory.Find(pp, 0, 44, n) < 0) {
+        if (Buffer.IndexOf(path, 0, n, (byte)44) < 0) {
             JsonValue v = JsonPath.EvalFirstSingle(root, path, pp, 0, n);
             return v != null ? v : dflt;
         }
@@ -226,11 +226,11 @@ public class JsonPath {
                     pos = after + 1;
                     continue;
                 }
-                int close2 = NativeMemory.Find(pp, bpos, 93, e - bpos);
+                int close2 = Buffer.IndexOf(src, bpos, e - bpos, (byte)93);
                 if (close2 < 0) { throw new ArgumentException("unterminated JSONPath bracket"); }
                 int bs = JsonPath.SkipTrimLeft(src, bpos, close2);
                 int be = JsonPath.SkipTrimRight(src, bs, close2);
-                if (NativeMemory.Find(pp, bs, 58, be - bs) >= 0) {
+                if (Buffer.IndexOf(src, bs, be - bs, (byte)58) >= 0) {
                     List<JsonValue> tmp = new List<JsonValue>();
                     JsonPath.EvalSelector(root, src, pp, start, end, tmp);
                     return tmp.Count > 0 ? tmp[0] : null;
@@ -513,7 +513,7 @@ public class JsonPath {
                 }
 
                 // '[from:to:step]' / '[idx]' / '[name]'
-                int close2 = NativeMemory.Find(pp, pos, 93, e - pos);
+                int close2 = Buffer.IndexOf(src, pos, e - pos, (byte)93);
                 if (close2 < 0) { throw new ArgumentException("unterminated JSONPath bracket"); }
                 int bs = JsonPath.SkipTrimLeft(src, pos, close2);
                 int be = JsonPath.SkipTrimRight(src, bs, close2);
@@ -521,7 +521,7 @@ public class JsonPath {
                 int nextPos3 = JsonPath.SkipWs(src, pos, e);
                 bool isLast3 = (nextPos3 >= e);
 
-                int colon1 = NativeMemory.Find(pp, bs, 58, be - bs);
+                int colon1 = Buffer.IndexOf(src, bs, be - bs, (byte)58);
                 if (colon1 >= 0) {
                     int sFrom = 0;
                     int sTo = 0;
@@ -623,7 +623,7 @@ public class JsonPath {
         int fEnd = JsonPath.SkipTrimRight(src, fStart, colon1);
         if (fEnd > fStart && JsonPath.TryIndexSlice(src, fStart, fEnd, out v)) { sFrom = v; }
         int restStart = colon1 + 1;
-        int colon2 = restStart < be ? NativeMemory.Find(pp, restStart, 58, be - restStart) : -1;
+        int colon2 = restStart < be ? Buffer.IndexOf(src, restStart, be - restStart, (byte)58) : -1;
         if (colon2 < 0) {
             int tStart = JsonPath.SkipTrimLeft(src, restStart, be);
             int tEnd = JsonPath.SkipTrimRight(src, tStart, be);
@@ -641,7 +641,7 @@ public class JsonPath {
         }
         int stepStart = colon2 + 1;
         if (stepStart < be) {
-            int colon3 = NativeMemory.Find(pp, stepStart, 58, be - stepStart);
+            int colon3 = Buffer.IndexOf(src, stepStart, be - stepStart, (byte)58);
             int stepEnd = colon3 >= 0 ? colon3 : be;
             int pStart = JsonPath.SkipTrimLeft(src, stepStart, stepEnd);
             int pEnd = JsonPath.SkipTrimRight(src, pStart, stepEnd);

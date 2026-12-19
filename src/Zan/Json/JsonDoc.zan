@@ -154,7 +154,7 @@ public partial class JsonDoc {
             // Oversized input belongs to this scope, including when parsing fails.
             input = new byte[len + 32];
         }
-        NativeMemory.PutString(input, 0, src, len);
+        Buffer.CopyString(src, 0, input, 0, len);
         return input;
     }
 
@@ -206,7 +206,7 @@ public partial class JsonDoc {
         // 再解析一次就破坏老 doc 的键查找）。scratch 只复用 slots/pairs
         // 暂存（ParseInternal 会拷出）与 ParseScoped 瞬时场景。
         byte[] buf = new byte[len];
-        NativeMemory.PutString(buf, 0, src, len);
+        Buffer.CopyString(src, 0, buf, 0, len);
         return JsonDoc.ParseInternal(buf, len, src, limits);
     }
 
@@ -223,7 +223,7 @@ public partial class JsonDoc {
         if (limits != null) { limits.CheckLength(len); }
         byte[] input = new byte[len];
         if (len > 0) {
-            NativeMemory.Copy(input, (nint)buf + (nint)off, len);
+            Buffer.BlockCopy(buf, off, input, 0, len);
         }
         return JsonDoc.ParseInternal(input, len, input.ToStr(0, len), limits);
     }
@@ -243,13 +243,15 @@ public partial class JsonDoc {
         // A persistent document cannot hold arrays that the next lease may overwrite.
         if (doc.slots == sc.slots || doc.slots.Length != doc.slotCount) {
             JsonSlot[] slots = new JsonSlot[doc.slotCount];
-            JsonDoc.CopyTape((nint)slots, (nint)doc.slots, (long)doc.slotCount * sizeof(JsonSlot));
+            if (doc.slotCount > 0) {
+                Array.Copy<JsonSlot>(doc.slots, 0, slots, 0, doc.slotCount);
+            }
             doc.slots = slots;
         }
         if (doc.pairs == sc.pairs || doc.pairs.Length != doc.pairCount) {
             JsonPair[] pairs = new JsonPair[doc.pairCount];
             if (doc.pairCount > 0) {
-                JsonDoc.CopyTape((nint)pairs, (nint)doc.pairs, (long)doc.pairCount * sizeof(JsonPair));
+                Array.Copy<JsonPair>(doc.pairs, 0, pairs, 0, doc.pairCount);
             }
             doc.pairs = pairs;
         }
@@ -298,21 +300,11 @@ public partial class JsonDoc {
         return estimate > next ? (int)estimate : next;
     }
 
-    private static void CopyTape(nint destination, nint source, long bytes) {
-        while (bytes > int.MaxValue) {
-            NativeMemory.Copy(destination, source, int.MaxValue);
-            destination = destination + (nint)int.MaxValue;
-            source = source + (nint)int.MaxValue;
-            bytes = bytes - int.MaxValue;
-        }
-        NativeMemory.Copy(destination, source, (int)bytes);
-    }
-
     private static int[] GrowFrames(int[] frames, int depth, int inputLength) {
         int capacity = JsonDoc.NextTapeCapacity(frames.Length / 4, Math.Min(inputLength, int.MaxValue / 4));
         int[] grown = new int[capacity * 4];
         if (depth > 0) {
-            JsonDoc.CopyTape((nint)grown, (nint)frames, (long)depth * 4 * sizeof(int));
+            Array.Copy(frames, 0, grown, 0, depth * 4);
         }
         return grown;
     }
@@ -375,7 +367,7 @@ public partial class JsonDoc {
                     pairCap = Math.Min(maxProperties, JsonDoc.NextEntryCapacity(pairCap, len, pos, JsonScratch.MaxRetainedPairs));
                     JsonPair[] grown = new JsonPair[pairCap];
                     if (pairCount > 0) {
-                        JsonDoc.CopyTape((nint)grown, (nint)pr, (long)pairCount * sizeof(JsonPair));
+                        Array.Copy<JsonPair>(pr, 0, grown, 0, pairCount);
                     }
                     pr = grown;
                 }
@@ -418,7 +410,7 @@ public partial class JsonDoc {
                 slotCap = Math.Min(maxNodes, JsonDoc.NextEntryCapacity(slotCap, len, pos, JsonScratch.MaxRetainedSlots));
                 JsonSlot[] grown = new JsonSlot[slotCap];
                 if (slotCount > 0) {
-                    JsonDoc.CopyTape((nint)grown, (nint)sl, (long)slotCount * sizeof(JsonSlot));
+                    Array.Copy<JsonSlot>(sl, 0, grown, 0, slotCount);
                 }
                 sl = grown;
             }

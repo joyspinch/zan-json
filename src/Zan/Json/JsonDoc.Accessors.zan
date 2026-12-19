@@ -72,30 +72,28 @@ public partial class JsonDoc {
 
     public int Get(int at, string key) {
         if (key == null) { return -1; }
-        return this.GetByView(at, StringView.FromString(key));
+        return this.GetKeyRange(at, key, 0, key.Length);
     }
 
     // Resolve a path segment directly from its source string.
     public int GetDirect(int at, string path, int keyOff, int keyLen) {
         if (path == null || keyOff < 0 || keyLen <= 0 || keyOff > path.Length - keyLen) { return -1; }
-        return this.GetByView(at, new StringView((nint)path + (nint)keyOff, keyLen));
+        return this.GetKeyRange(at, path, keyOff, keyLen);
     }
 
-    private int GetByView(int at, StringView key) {
+    private int GetKeyRange(int at, string keySrc, int keyOff, int keyLen) {
         int p = this.FirstProperty(at);
         if (p < 0) { return -1; }
-        nint bufPtr = (nint)this.buf;
-        nint keyPtr = key.ptr;
-        int keyLen = key.length;
         while (p >= 0) {
             JsonPair pair = this.pairs[p];
             int ks = pair.keyStart;
             if (ks >= 0) {
-                if (pair.keyLen == keyLen && (keyLen == 0 || NativeMemory.SequenceEqual(bufPtr + (nint)ks, keyPtr, keyLen))) {
+                if (pair.keyLen == keyLen && (keyLen == 0 || Buffer.SequenceEqual(this.buf, ks, keySrc, keyOff, keyLen))) {
                     return pair.valueSlot;
                 }
             } else {
-                if (StringView.FromString(this.escPool[pair.keyLen]).Equals(key)) {
+                string esc = this.escPool[pair.keyLen];
+                if (esc.Length == keyLen && (keyLen == 0 || Buffer.SequenceEqual(esc, 0, keySrc, keyOff, keyLen))) {
                     return pair.valueSlot;
                 }
             }
@@ -110,7 +108,7 @@ public partial class JsonDoc {
         int ks = pair.keyStart;
         int keyLen = name.Length;
         if (ks >= 0) {
-            return pair.keyLen == keyLen && (keyLen == 0 || NativeMemory.SequenceEqual((nint)this.buf + (nint)ks, (nint)name, keyLen));
+            return pair.keyLen == keyLen && (keyLen == 0 || Buffer.SequenceEqual(this.buf, ks, name, 0, keyLen));
         }
         return this.escPool[pair.keyLen] == name;
     }
@@ -285,7 +283,7 @@ public partial class JsonDoc {
                 int ns = (int)(a >> 8);
                 int len = (int)slots[at].b;
                 if (len != expected.Length) { return false; }
-                return NativeMemory.SequenceEqual((nint)this.buf + (nint)ns, (nint)expected, len);
+                return Buffer.SequenceEqual(this.buf, ns, expected, 0, len);
             }
             return false;
         }
@@ -293,7 +291,7 @@ public partial class JsonDoc {
         int elen = expected.Length;
         if (start >= 0) {
             if ((int)slots[at].b != elen) { return false; }
-            return NativeMemory.SequenceEqual((nint)this.buf + (nint)start, (nint)expected, elen);
+            return Buffer.SequenceEqual(this.buf, start, expected, 0, elen);
         }
         if (start == JsonDoc.DeferredEscape) { return this.DecodeDeferredStringAt(at) == expected; }
         return escPool[(int)slots[at].b] == expected;

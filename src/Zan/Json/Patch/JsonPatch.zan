@@ -70,15 +70,14 @@ public class JsonPatch {
         }
         JsonValue cur = doc;
         int n = pointer.Length;
-        nint pp = (nint)pointer;
         int i = 1;
         while (true) {
             if (cur == null) { return null; }
-            int slash = i < n ? NativeMemory.Find(pp, i, 47, n - i) : -1;
+            int slash = i < n ? Buffer.IndexOf(pointer, i, n - i, (byte)47) : -1;
             int end = slash < 0 ? n : slash;
             int segLen = end - i;
             if (cur.IsObject()) {
-                string key = JsonPointer.UnescapeSlice(pp, i, segLen);
+                string key = JsonPointer.UnescapeSlice(pointer, i, segLen);
                 cur = cur.Get(key);
             } else if (cur.IsArray()) {
                 int idx = JsonPatch.IndexOfSlice(pointer, i, segLen);
@@ -103,7 +102,7 @@ public class JsonPatch {
             throw new JsonPatchException("no such path: " + pointer);
         }
         if (parent.IsObject()) {
-            string last = JsonPointer.UnescapeSlice((nint)pointer, lastStart, lastLen);
+            string last = JsonPointer.UnescapeSlice(pointer, lastStart, lastLen);
             parent.Set(last, value);
             return;
         }
@@ -128,7 +127,7 @@ public class JsonPatch {
             throw new JsonPatchException("no such path: " + pointer);
         }
         if (parent.IsObject()) {
-            string last = JsonPointer.UnescapeSlice((nint)pointer, lastStart, lastLen);
+            string last = JsonPointer.UnescapeSlice(pointer, lastStart, lastLen);
             if (!parent.Remove(last)) {
                 throw new JsonPatchException("no such property: " + last);
             }
@@ -137,7 +136,7 @@ public class JsonPatch {
         if (parent.IsArray()) {
             int idx = JsonPatch.IndexOfSlice(pointer, lastStart, lastLen);
             if (idx < 0 || idx >= parent.Count()) {
-                throw new JsonPatchException("no such array index: " + JsonPointer.UnescapeSlice((nint)pointer, lastStart, lastLen));
+                throw new JsonPatchException("no such array index: " + JsonPointer.UnescapeSlice(pointer, lastStart, lastLen));
             }
             parent.RemoveAt(idx);
             return;
@@ -154,7 +153,7 @@ public class JsonPatch {
             throw new JsonPatchException("no such path: " + pointer);
         }
         if (parent.IsObject()) {
-            string last = JsonPointer.UnescapeSlice((nint)pointer, lastStart, lastLen);
+            string last = JsonPointer.UnescapeSlice(pointer, lastStart, lastLen);
             if (!parent.Has(last)) { throw new JsonPatchException("no such property: " + last); }
             parent.Set(last, value);
             return;
@@ -162,7 +161,7 @@ public class JsonPatch {
         if (parent.IsArray()) {
             int idx = JsonPatch.IndexOfSlice(pointer, lastStart, lastLen);
             if (idx < 0 || idx >= parent.Count()) {
-                throw new JsonPatchException("no such array index: " + JsonPointer.UnescapeSlice((nint)pointer, lastStart, lastLen));
+                throw new JsonPatchException("no such array index: " + JsonPointer.UnescapeSlice(pointer, lastStart, lastLen));
             }
             parent.SetAt(idx, value);
             return;
@@ -194,7 +193,7 @@ public class JsonPatch {
         }
         JsonValue v = null;
         if (parent.IsObject()) {
-            string last = JsonPointer.UnescapeSlice((nint)from, lastStart, lastLen);
+            string last = JsonPointer.UnescapeSlice(from, lastStart, lastLen);
             v = parent.Get(last);
             if (v == null) { throw new JsonPatchException("no such path: " + from); }
             parent.Remove(last);
@@ -228,11 +227,10 @@ public class JsonPatch {
             throw new ArgumentException("JSON Pointer must start with '/': " + pointer);
         }
         int n = pointer.Length;
-        nint pp = (nint)pointer;
         JsonValue cur = doc;
         int i = 1;
         while (true) {
-            int slash = i < n ? NativeMemory.Find(pp, i, 47, n - i) : -1;
+            int slash = i < n ? Buffer.IndexOf(pointer, i, n - i, (byte)47) : -1;
             if (slash < 0) {
                 if (cur == null) { return false; }
                 lastStart = i;
@@ -243,7 +241,7 @@ public class JsonPatch {
             if (cur == null) { return false; }
             int segLen = slash - i;
             if (cur.IsObject()) {
-                string key = JsonPointer.UnescapeSlice(pp, i, segLen);
+                string key = JsonPointer.UnescapeSlice(pointer, i, segLen);
                 cur = cur.Get(key);
             } else if (cur.IsArray()) {
                 int idx = JsonPatch.IndexOfSlice(pointer, i, segLen);

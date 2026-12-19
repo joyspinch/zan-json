@@ -429,7 +429,7 @@ public partial class JsonValue {
         int n = src != null ? src.Length : 0;
         double[] copy = new double[n];
         if (n > 0) {
-            NativeMemory.Copy((nint)copy, (nint)src, (long)n * 8L);
+            Array.Copy(src, 0, copy, 0, n);
         }
         return JsonValue.FromOwnedDoubles(copy);
     }

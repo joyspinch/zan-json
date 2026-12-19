@@ -253,13 +253,13 @@ internal class JsonDirectReader {
                 int matchIdx = -1;
                 if (hint < fieldCount) {
                     string hName = fields[hint].JsonName;
-                    if (hName.Length == kLen && (kLen == 0 || NativeMemory.SequenceEqual(ptr + (nint)kStart, (nint)hName, kLen))) {
+                    if (hName.Length == kLen && (kLen == 0 || Buffer.SequenceEqual(json, kStart, hName, 0, kLen))) {
                         matchIdx = hint;
                         hint = hint + 1;
                     }
                 }
                 if (matchIdx < 0) {
-                    matchIdx = mapping.FindField(ptr, json, kStart, kLen);
+                    matchIdx = mapping.FindField(json, kStart, kLen);
                     if (matchIdx >= 0) { hint = matchIdx + 1; }
                 }
 

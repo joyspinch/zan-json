@@ -67,7 +67,7 @@ public partial class JsonValue {
         while (nc < target) { nc = nc * 2L; }
         if (nc > 2147483647L) { nc = target; }
         byte[] grown = new byte[(int)nc];
-        if (w.pos > 0) { NativeMemory.Copy((nint)grown, (nint)w.buf, w.pos); }
+        if (w.pos > 0) { Buffer.BlockCopy(w.buf, 0, grown, 0, w.pos); }
         w.buf = grown;
         w.cap = (int)nc;
     }
@@ -86,7 +86,7 @@ public partial class JsonValue {
             w.pos = pos + len;
             return;
         }
-        NativeMemory.Copy((nint)w.buf + (nint)w.pos, (nint)s, len);
+        Buffer.CopyString(s, 0, w.buf, w.pos, len);
         w.pos = w.pos + len;
     }
 
@@ -228,7 +228,7 @@ public partial class JsonValue {
     public string ToJson() {
         JsonOutBuffer w = new JsonOutBuffer(this.EstimateJsonCapacityHint(), JsonValue.MaxExpandedNodes);
         this.WriteToByteBufBudget(w, 0);
-        return w.pos == 0 ? "" : NativeMemory.GetString((nint)w.buf, 0, w.pos);
+        return w.pos == 0 ? "" : Buffer.GetString(w.buf, 0, w.pos);
     }
 
     // RFC 8259 数字语法校验，防止手工构造非法 numRaw 导致 JSON 注入。
@@ -857,7 +857,7 @@ public partial class JsonValue {
             int h = (slen * 33 + first * 17 + mid * 7 + last) & 255;
             string cached = valPool[h];
             if (cached != null && cached.Length == slen &&
-                NativeMemory.Compare((nint)cached, (nint)buf + (nint)start, slen) == 0) {
+                Buffer.SequenceEqual(buf, start, cached, 0, slen)) {
                 return cached;
             }
             string s = doc.src.Substring(start, slen);
@@ -915,7 +915,7 @@ public partial class JsonValue {
             int h = (keyLen * 33 + first * 17 + last) & 255;
             string cached = pool[h];
             if (cached != null && cached.Length == keyLen &&
-                NativeMemory.Compare((nint)cached, (nint)buf + (nint)keyStart, keyLen) == 0) {
+                Buffer.SequenceEqual(buf, keyStart, cached, 0, keyLen)) {
                 return cached;
             }
             string s = src.Substring(keyStart, keyLen);
@@ -939,7 +939,7 @@ public partial class JsonValue {
             int h = (slen * 33 + first * 17 + mid * 7 + last) & 255;
             string cached = valPool[h];
             if (cached != null && cached.Length == slen &&
-                NativeMemory.Compare((nint)cached, (nint)buf + (nint)start, slen) == 0) {
+                Buffer.SequenceEqual(buf, start, cached, 0, slen)) {
                 return cached;
             }
             string s = src.Substring(start, slen);

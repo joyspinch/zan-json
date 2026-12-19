@@ -4,7 +4,7 @@ version = "1.0.0"
 description = "JSON contract layer for Zan: JSON Schema validation (draft 2020-12 subset), JSONPath queries and RFC 6902 JSON Patch application over Zan.Json.JsonValue - pure Zan, no native dependencies"
 author = "Zan Team"
 license = "MIT"
-capabilities = ["Native"]
+capabilities = []
 
 [dependencies]
 Zan.Text = { version = "^1.0.0", source = "github:joyspinch/zan-text#main" }

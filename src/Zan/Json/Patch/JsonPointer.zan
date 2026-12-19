@@ -15,14 +15,12 @@ public class JsonPointer {
         if (token == null) { return ""; }
         int n = token.Length;
         if (n == 0) { return ""; }
-        nint tp = (nint)token;
-        if (NativeMemory.IndexOfAny(tp, n, 126, 47) < 0) {
+        if (Buffer.IndexOfAny(token, 0, n, (byte)126, (byte)47) < 0) {
             return token;
         }
-        Span<byte> tb = new Span<byte>(tp, n);
         long extra = 0L;
         for (int i = 0; i < n; i = i + 1) {
-            int c = tb[i] & 255;
+            int c = token[i] & 255;
             if (c == 126 || c == 47) { extra = extra + 1L; }
         }
         long outLenL = (long)n + extra;
@@ -30,7 +28,7 @@ public class JsonPointer {
         byte[] outb = new byte[(int)outLenL];
         int o = 0;
         for (int i = 0; i < n; i = i + 1) {
-            int c = tb[i] & 255;
+            int c = token[i] & 255;
             if (c == 126) {
                 outb[o] = 126; outb[o + 1] = 48; o = o + 2;
             } else if (c == 47) {
@@ -39,7 +37,7 @@ public class JsonPointer {
                 outb[o] = (byte)c; o = o + 1;
             }
         }
-        return NativeMemory.GetString((nint)outb, 0, o);
+        return Buffer.GetString(outb, 0, o);
     }
 
     // 还原一段路径（无 '~' 时零分配原样返回；有转义单遍直写）。
@@ -47,31 +45,29 @@ public class JsonPointer {
         if (token == null) { return ""; }
         int n = token.Length;
         if (n == 0) { return ""; }
-        nint tp = (nint)token;
-        if (NativeMemory.Find(tp, 0, 126, n) < 0) {
+        if (Buffer.IndexOf(token, 0, n, (byte)126) < 0) {
             return token;
         }
-        return JsonPointer.UnescapeSliceRaw(tp, 0, n);
+        return JsonPointer.UnescapeSliceRaw(token, 0, n);
     }
 
     // 内部零中间串切片还原：无 '~' 直接切出一次字符串，有 '~' 单遍解码。
-    internal static string UnescapeSlice(nint ptr, int start, int len) {
+    internal static string UnescapeSlice(string src, int start, int len) {
         if (len <= 0) { return ""; }
-        if (NativeMemory.Find(ptr, start, 126, len) < 0) {
-            return NativeMemory.GetString(ptr, start, len);
+        if (Buffer.IndexOf(src, start, len, (byte)126) < 0) {
+            return src.Substring(start, len);
         }
-        return JsonPointer.UnescapeSliceRaw(ptr, start, len);
+        return JsonPointer.UnescapeSliceRaw(src, start, len);
     }
 
-    private static string UnescapeSliceRaw(nint ptr, int start, int len) {
-        Span<byte> tb = new Span<byte>(ptr + (nint)start, len);
+    private static string UnescapeSliceRaw(string src, int start, int len) {
         byte[] outb = new byte[len];
         int o = 0;
         int i = 0;
         while (i < len) {
-            int c = tb[i] & 255;
+            int c = src[start + i] & 255;
             if (c == 126 && i + 1 < len) {
-                int nx = tb[i + 1] & 255;
+                int nx = src[start + i + 1] & 255;
                 if (nx == 49) {
                     outb[o] = 47; o = o + 1; i = i + 2; continue;
                 }
@@ -83,7 +79,7 @@ public class JsonPointer {
             o = o + 1;
             i = i + 1;
         }
-        return NativeMemory.GetString((nint)outb, 0, o);
+        return Buffer.GetString(outb, 0, o);
     }
 
     // 拆指针："" → 空表；"/a/b" → ["a","b"]；"/" → [""]。
@@ -95,12 +91,11 @@ public class JsonPointer {
             throw new ArgumentException("JSON Pointer must start with '/': " + pointer);
         }
         int n = pointer.Length;
-        nint pp = (nint)pointer;
         int i = 1;
         while (true) {
-            int slash = i < n ? NativeMemory.Find(pp, i, 47, n - i) : -1;
+            int slash = i < n ? Buffer.IndexOf(pointer, i, n - i, (byte)47) : -1;
             int end = slash < 0 ? n : slash;
-            out2.Add(JsonPointer.UnescapeSlice(pp, i, end - i));
+            out2.Add(JsonPointer.UnescapeSlice(pointer, i, end - i));
             if (slash < 0) { break; }
             i = slash + 1;
         }
@@ -119,12 +114,10 @@ public class JsonPointer {
             if (s != null && s.Length > 0) {
                 int sl = s.Length;
                 totalL = totalL + (long)sl;
-                nint sp = (nint)s;
-                if (NativeMemory.IndexOfAny(sp, sl, 126, 47) >= 0) {
+                if (Buffer.IndexOfAny(s, 0, sl, (byte)126, (byte)47) >= 0) {
                     anyEscape = true;
-                    Span<byte> sb = new Span<byte>(sp, sl);
                     for (int k = 0; k < sl; k = k + 1) {
-                        int c = sb[k] & 255;
+                        int c = s[k] & 255;
                         if (c == 126 || c == 47) { totalL = totalL + 1L; }
                     }
                 }
@@ -133,7 +126,6 @@ public class JsonPointer {
         }
         int total = (int)totalL;
         byte[] outb = new byte[total];
-        nint op = (nint)outb;
         int o = 0;
         if (!anyEscape) {
             for (int i = 0; i < cnt; i = i + 1) {
@@ -142,11 +134,11 @@ public class JsonPointer {
                 string s = parts[i];
                 if (s != null && s.Length > 0) {
                     int sl = s.Length;
-                    NativeMemory.Copy(op + (nint)o, (nint)s, sl);
+                    Buffer.CopyString(s, 0, outb, o, sl);
                     o = o + sl;
                 }
             }
-            return NativeMemory.GetString(op, 0, total);
+            return Buffer.GetString(outb, 0, total);
         }
         for (int i = 0; i < cnt; i = i + 1) {
             outb[o] = 47;
@@ -154,14 +146,12 @@ public class JsonPointer {
             string s = parts[i];
             if (s == null || s.Length == 0) { continue; }
             int sl = s.Length;
-            nint sp = (nint)s;
-            if (NativeMemory.IndexOfAny(sp, sl, 126, 47) < 0) {
-                NativeMemory.Copy(op + (nint)o, sp, sl);
+            if (Buffer.IndexOfAny(s, 0, sl, (byte)126, (byte)47) < 0) {
+                Buffer.CopyString(s, 0, outb, o, sl);
                 o = o + sl;
             } else {
-                Span<byte> sb = new Span<byte>(sp, sl);
                 for (int k = 0; k < sl; k = k + 1) {
-                    int c = sb[k] & 255;
+                    int c = s[k] & 255;
                     if (c == 126) {
                         outb[o] = 126; outb[o + 1] = 48; o = o + 2;
                     } else if (c == 47) {
@@ -172,6 +162,6 @@ public class JsonPointer {
                 }
             }
         }
-        return NativeMemory.GetString(op, 0, total);
+        return Buffer.GetString(outb, 0, total);
     }
 }

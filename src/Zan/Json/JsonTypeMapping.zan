@@ -121,16 +121,15 @@ internal class JsonTypeMapping {
         return (hash & 2147483647) % count;
     }
 
-    internal int FindField(nint basePtr, string json, int keyStart, int keyLen) {
+    internal int FindField(string json, int keyStart, int keyLen) {
         JsonMemberMapping[] arr = this.FieldArray;
         int n = arr.Length;
-        nint keyPtr = basePtr + (nint)keyStart;
         if (this.buckets != null) {
             int bucket = JsonTypeMapping.BucketRaw(json, keyStart, keyLen, this.buckets.Length);
             for (int entry = this.buckets[bucket]; entry != 0; entry = this.next[entry - 1]) {
                 int i = entry - 1;
                 string name = arr[i].JsonName;
-                if (name.Length == keyLen && (keyLen == 0 || NativeMemory.SequenceEqual(keyPtr, (nint)name, keyLen))) {
+                if (name.Length == keyLen && (keyLen == 0 || Buffer.SequenceEqual(json, keyStart, name, 0, keyLen))) {
                     return i;
                 }
             }
@@ -138,7 +137,7 @@ internal class JsonTypeMapping {
         }
         for (int i = 0; i < n; i++) {
             string name = arr[i].JsonName;
-            if (name.Length == keyLen && (keyLen == 0 || NativeMemory.SequenceEqual(keyPtr, (nint)name, keyLen))) {
+            if (name.Length == keyLen && (keyLen == 0 || Buffer.SequenceEqual(json, keyStart, name, 0, keyLen))) {
                 return i;
             }
         }
