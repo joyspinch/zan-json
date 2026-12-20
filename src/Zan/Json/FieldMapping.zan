@@ -18,11 +18,11 @@ public class FieldMapping {
         field.DefaultValue = "";
         AttributeReader attributes = new AttributeReader(type.GetFieldAttributeData(index));
         while (attributes.MoveNext()) {
-            string name = attributes.Name;
+            string name = attributes.Name ?? "";
             if (name.EndsWith("Attribute")) { name = name.Substring(0, name.Length - 9); }
             if (name == "Column" || name == "JsonProperty" || name == "JsonPropertyName") {
                 while (attributes.MoveNextArgument()) {
-                    string key = attributes.ArgumentName;
+                    string key = attributes.ArgumentName ?? "";
                     if (attributes.ArgumentKind == 'S' && (key == "" || key == "Name")) {
                         field.Name = attributes.ArgumentValue;
                     }
