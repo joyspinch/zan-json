@@ -1026,6 +1026,92 @@ public partial class JsonValue {
         return vals[i];
     }
 
+    // ---- 安全链式下标、零参标量直取、隐式转换与零分配 foreach 枚举器 ----
+
+    // 键安全下标：缺失或非对象返回只读 NullVal（永不返 null），支持 root["a"]["b"]["c"].Str() 零判空链式读取；
+    // 写入走去重 Set，支持 obj["name"] = "Alice" / obj["age"] = 30。
+    public JsonValue this[string key] {
+        get {
+            JsonValue v = this.Get(key);
+            return v != null ? v : JsonValue.NullVal;
+        }
+        set {
+            this.Set(key, value != null ? value : JsonValue.NullVal);
+        }
+    }
+
+    // 数组安全下标：越界或非数组返回只读 NullVal（永不越界崩溃），支持 root["items"][0]["id"].Long()。
+    public JsonValue this[int index] {
+        get {
+            if (this.kind != 4 || index < 0 || index >= this.Count()) {
+                return JsonValue.NullVal;
+            }
+            JsonValue v = this.At(index);
+            return v != null ? v : JsonValue.NullVal;
+        }
+        set {
+            this.SetAt(index, value != null ? value : JsonValue.NullVal);
+        }
+    }
+
+    // 零参标量直取（配合链式下标使用，默认退回 "" / 0 / 0L / 0.0 / false）。
+    public string Str() { return this.AsString(""); }
+    public int Int() { return this.AsInt(0); }
+    public long Long() { return this.AsLong(0L); }
+    public double Double() { return this.AsDouble(0.0); }
+    public bool Bool() { return this.AsBool(false); }
+
+    // 标量隐式转换为 JsonValue，支持 obj["k"] = "v"、obj["n"] = 42 等自然赋值。
+    public static implicit operator JsonValue(string v) {
+        return v == null ? JsonValue.NullVal : JsonValue.NewStr(v);
+    }
+
+    public static implicit operator JsonValue(int v) {
+        return JsonValue.NewInt((long)v);
+    }
+
+    public static implicit operator JsonValue(long v) {
+        return JsonValue.NewInt(v);
+    }
+
+    public static implicit operator JsonValue(double v) {
+        return JsonValue.NewDouble(v);
+    }
+
+    public static implicit operator JsonValue(bool v) {
+        return JsonValue.NewBool(v);
+    }
+
+    // 零分配数组枚举器：非数组或 NullVal 自动迭代 0 次，支持 foreach (JsonValue item in root["items"])。
+    public JsonValueEnumerator GetEnumerator() {
+        return new JsonValueEnumerator(this);
+    }
+
     // 紧凑/排版序列化 (ToJson/PrettyToJson)、类型转换 (As*/Str/Int)
     // 与解析构建 (FromDoc/Parse) 见 JsonValue.Convert.zan
+}
+
+// JsonValue 数组零分配值枚举器。
+public struct JsonValueEnumerator {
+    private JsonValue arr;
+    private int idx;
+    private int count;
+
+    public JsonValueEnumerator(JsonValue arr) {
+        this.arr = arr;
+        this.idx = -1;
+        this.count = (arr != null && arr.IsArray()) ? arr.Count() : 0;
+    }
+
+    public bool MoveNext() {
+        this.idx = this.idx + 1;
+        return this.idx < this.count;
+    }
+
+    public JsonValue Current {
+        get {
+            JsonValue v = this.arr.At(this.idx);
+            return v != null ? v : JsonValue.NullVal;
+        }
+    }
 }

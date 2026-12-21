@@ -44,7 +44,7 @@ class App {
         App.AssertEq("Json.Arr", arrJson, "[1,\"two\",true,[3,4]]");
 
         // 2. JsonDoc 按默认值类型自动重载决议的零分配路径读取 Get(path, default)
-        JsonDoc doc = Json.Doc(payload);
+        JsonDoc doc = JsonDoc.Parse(payload);
         if (doc.Get("code", -1) != 0) { throw new Exception("doc.Get int failed"); }
         if (!doc.Get("ok", false)) { throw new Exception("doc.Get bool failed"); }
         if (doc.Get("order.id", 0L) != 9007199254740995L) { throw new Exception("doc.Get long path failed"); }
@@ -82,7 +82,7 @@ class App {
         if (v.Count() != 3 || v.Get("gen", 0) != 2) {
             throw new Exception("JsonValue.Set duplicate key prevention failed");
         }
-        JsonValue nested = Json.Parse(payload);
+        JsonValue nested = JsonValue.Parse(payload);
         if (nested.Get("order.id", 0L) != 9007199254740995L || nested.Get("order.buyer", "") != "李\"明") {
             throw new Exception("JsonValue.Get path overload failed");
         }
@@ -102,6 +102,55 @@ class App {
             throw new Exception("TryDeserialize invalid should return false");
         }
 
+        // 6. 安全链式下标 this[string]/this[int]、零参标量直取、隐式转换与零分配 foreach
+        JsonValue cfg = JsonValue.NewObject();
+        cfg["name"] = "ZanPS";
+        cfg["port"] = 8080;
+        cfg["bigId"] = 9007199254740995L;
+        cfg["ratio"] = 1.5;
+        cfg["enabled"] = true;
+        if (cfg["name"].Str() != "ZanPS" || cfg["port"].Int() != 8080
+                || cfg["bigId"].Long() != 9007199254740995L
+                || cfg["ratio"].Double() != 1.5 || !cfg["enabled"].Bool()) {
+            throw new Exception("JsonValue indexer/implicit/scalar failed");
+        }
+        // 深层缺失路径与越界下标永不空指针/越界崩
+        if (nested["missing"]["deep"][99]["x"].Str() != ""
+                || nested["missing"]["deep"][99]["x"].Int() != 0
+                || !nested["missing"]["deep"][99]["x"].IsNull()) {
+            throw new Exception("JsonValue safe NullVal chaining failed");
+        }
+        if (nested["order"]["buyer"].Str() != "李\"明" || nested["tags"][1].Str() != "flash") {
+            throw new Exception("JsonValue nested indexer failed");
+        }
+        int tagCount = 0;
+        string joinedTags = "";
+        foreach (JsonValue t in nested["tags"]) {
+            if (tagCount > 0) { joinedTags = joinedTags + ","; }
+            joinedTags = joinedTags + t.Str();
+            tagCount = tagCount + 1;
+        }
+        App.AssertEq("foreach tags", joinedTags, "vip,flash");
+        int missingCount = 0;
+        foreach (JsonValue m in nested["no_such_array"]) {
+            missingCount = missingCount + 1;
+        }
+        if (missingCount != 0) { throw new Exception("foreach on missing array should yield 0"); }
+
+        // 7. 一跳文件读写 Json.SaveFile / Json.LoadFile
+        string tmpPath = "/tmp/zan_json_ergonomic_test/cfg.json";
+        if (!Json.SaveFile<OrderSummary>(tmpPath, ord, true)) {
+            throw new Exception("Json.SaveFile failed");
+        }
+        OrderSummary loadedOrd = Json.LoadFile<OrderSummary>(tmpPath, new OrderSummary());
+        if (loadedOrd.id != 9007199254740995L || loadedOrd.buyer != "李\"明" || loadedOrd.amount != 128.5) {
+            throw new Exception("Json.LoadFile roundtrip mismatch");
+        }
+        OrderSummary missingFallback = new OrderSummary();
+        missingFallback.buyer = "fallback";
+        OrderSummary fb = Json.LoadFile<OrderSummary>("/tmp/zan_json_ergonomic_test/not_found.json", missingFallback);
+        if (fb.buyer != "fallback") { throw new Exception("Json.LoadFile fallback failed"); }
+
         Console.WriteLine("json_ergonomic_facade PASS");
     }
 
@@ -110,7 +159,7 @@ class App {
             App.Run();
             return 0;
         } catch (Exception ex) {
-            Console.Error.WriteLine(ex.Message);
+            Console.WriteLine(ex.Message);
             return 1;
         }
     }

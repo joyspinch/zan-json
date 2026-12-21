@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text;
 
 namespace Zan.Json;
@@ -7,18 +8,6 @@ namespace Zan.Json;
 public partial class Json {
     public static JsonRaw Raw(string rawJson) {
         return new JsonRaw(rawJson);
-    }
-
-    public static JsonValue Parse(string json) {
-        return json == null ? JsonValue.NullVal : JsonValue.Parse(json);
-    }
-
-    public static JsonValue ParseLenient(string json) {
-        return json == null ? JsonValue.NullVal : JsonValue.ParseLenient(json);
-    }
-
-    public static JsonDoc Doc(string json) {
-        return JsonDoc.Parse(json ?? "null");
     }
 
     public static string Pretty(JsonValue val) {
@@ -40,6 +29,37 @@ public partial class Json {
             return true;
         } catch (Exception) {
             result = default(T);
+            return false;
+        }
+    }
+
+    // ---- 一跳配置文件/状态文件安全读写（自动建目录，损坏或缺失静默回退） ----
+
+    public static T LoadFile<T>(string path, T fallback) {
+        if (path == null || path.Length == 0 || !File.Exists(path)) {
+            return fallback;
+        }
+        try {
+            string text = File.ReadAllText(path);
+            if (text == null || text.Length == 0) { return fallback; }
+            T parsed = Json.Deserialize<T>(text);
+            return (object)parsed != null ? parsed : fallback;
+        } catch (Exception) {
+            return fallback;
+        }
+    }
+
+    public static bool SaveFile<T>(string path, T obj, bool pretty = true) {
+        if (path == null || path.Length == 0) { return false; }
+        try {
+            string dir = Path.GetDirectoryName(path);
+            if (dir != null && dir.Length > 0 && !Directory.Exists(dir)) {
+                Directory.CreateDirectoryRecursive(dir);
+            }
+            string text = pretty ? Json.Pretty<T>(obj) : Json.Serialize<T>(obj);
+            File.WriteAllText(path, text);
+            return true;
+        } catch (Exception) {
             return false;
         }
     }
