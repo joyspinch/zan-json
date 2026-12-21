@@ -3,54 +3,49 @@ using System;
 namespace Zan.Json;
 
 // Zero-tape single-pass streaming reader for flat typed JSON objects.
-// Operates directly on the UTF-8 source string without renting JsonScratch,
-// copying the payload, allocating JsonDoc, or constructing JsonSlot/JsonPair tapes.
-// Returns null on any complex construct (nested containers, string escapes, duplicate keys,
-// type coercions, or malformed syntax) so the caller falls back cleanly to JsonDoc.
-internal class JsonDirectReader {
-    private static int SkipWs(string json, int pos, int len) {
+// Uses register-backed Span<byte> over immutable UTF-8 string memory to eliminate
+// per-character string header/page probes while keeping zero payload copy.
+public class JsonDirectReader {
+    private static int SkipWs(nint ptr, Span<byte> sp, int pos, int len) {
         if (pos >= len) { return pos; }
-        int c0 = json[pos] & 255;
+        int c0 = sp[pos] & 255;
         if (c0 != 32 && c0 != 9 && c0 != 10 && c0 != 13) { return pos; }
         pos = pos + 1;
         if (pos >= len) { return pos; }
-        int c1 = json[pos] & 255;
+        int c1 = sp[pos] & 255;
         if (c1 != 32 && c1 != 9 && c1 != 10 && c1 != 13) { return pos; }
-        return JsonScan.SkipWhitespace((nint)json, pos, len);
+        return JsonScan.SkipWhitespace(ptr, pos, len);
     }
 
-    // Inline fast prefix for short property names (< 16 bytes), switching to 16-byte Vector128 SIMD on longer values.
-    private static int ScanPlainString(string json, int pos, int len) {
+    private static int ScanPlainString(nint ptr, Span<byte> sp, int pos, int len) {
         int fastLim = len - pos < 16 ? len : pos + 16;
         while (pos < fastLim) {
-            int b = json[pos] & 255;
+            int b = sp[pos] & 255;
             if (b == 34) { return pos; }
             if (b < 32 || b == 92) { return -1; }
             pos = pos + 1;
         }
         if (pos >= len) { return -1; }
-        int res = JsonScan.StringEndStrict((nint)json, pos, len);
+        int res = JsonScan.StringEndStrict(ptr, pos, len);
         return (res >= 0 && res < len) ? res : -1;
     }
 
-    // Parse strict RFC 8259 integer (up to 18 digits, no frac/exp).
-    // Returns new pos (> start), or -1 on float/overflow/syntax error.
-    private static int TryParseInt64(string json, int pos, int len, out long value) {
+    private static int TryParseInt64(Span<byte> sp, int pos, int len, out long value) {
         value = 0L;
         if (pos >= len) { return -1; }
         bool neg = false;
-        if ((json[pos] & 255) == 45) {
+        if ((sp[pos] & 255) == 45) {
             neg = true;
             pos = pos + 1;
             if (pos >= len) { return -1; }
         }
-        int first = (json[pos] & 255) - 48;
+        int first = (sp[pos] & 255) - 48;
         if (first < 0 || first > 9) { return -1; }
         pos = pos + 1;
         long acc = (long)first;
         if (first == 0) {
             if (pos < len) {
-                int next = json[pos] & 255;
+                int next = sp[pos] & 255;
                 if ((next >= 48 && next <= 57) || next == 46 || next == 101 || next == 69) {
                     return -1;
                 }
@@ -59,7 +54,7 @@ internal class JsonDirectReader {
         }
         int digits = 1;
         while (pos < len) {
-            int b = json[pos] & 255;
+            int b = sp[pos] & 255;
             int d = b - 48;
             if (d < 0 || d > 9) {
                 if (b == 46 || b == 101 || b == 69) { return -1; }
@@ -74,18 +69,16 @@ internal class JsonDirectReader {
         return pos;
     }
 
-    // Parse strict RFC 8259 number to double (bit-identical to JsonDoc.DoubleInRange).
-    // Returns new pos (> start), or -1 on invalid syntax.
-    private static int TryParseDouble(string json, int pos, int len, out double value) {
+    private static int TryParseDouble(Span<byte> sp, int pos, int len, out double value) {
         value = 0.0;
         if (pos >= len) { return -1; }
         bool neg = false;
-        if ((json[pos] & 255) == 45) {
+        if ((sp[pos] & 255) == 45) {
             neg = true;
             pos = pos + 1;
             if (pos >= len) { return -1; }
         }
-        int first = (json[pos] & 255) - 48;
+        int first = (sp[pos] & 255) - 48;
         if (first < 0 || first > 9) { return -1; }
         pos = pos + 1;
         long mant = (long)first;
@@ -93,12 +86,12 @@ internal class JsonDirectReader {
         bool roundUp = false;
         if (first == 0) {
             if (pos < len) {
-                int nx = json[pos] & 255;
+                int nx = sp[pos] & 255;
                 if (nx >= 48 && nx <= 57) { return -1; }
             }
         } else {
             while (pos < len) {
-                int d = (json[pos] & 255) - 48;
+                int d = (sp[pos] & 255) - 48;
                 if (d < 0 || d > 9) { break; }
                 if (mant < 100000000000000000L) {
                     mant = mant * 10L + (long)d;
@@ -109,13 +102,13 @@ internal class JsonDirectReader {
                 pos = pos + 1;
             }
         }
-        if (pos < len && (json[pos] & 255) == 46) {
+        if (pos < len && (sp[pos] & 255) == 46) {
             pos = pos + 1;
             if (pos >= len) { return -1; }
-            int fd = (json[pos] & 255) - 48;
+            int fd = (sp[pos] & 255) - 48;
             if (fd < 0 || fd > 9) { return -1; }
             while (pos < len) {
-                int d = (json[pos] & 255) - 48;
+                int d = (sp[pos] & 255) - 48;
                 if (d < 0 || d > 9) { break; }
                 if (mant < 100000000000000000L) {
                     mant = mant * 10L + (long)d;
@@ -127,21 +120,21 @@ internal class JsonDirectReader {
             }
         }
         if (pos < len) {
-            int ec = json[pos] & 255;
+            int ec = sp[pos] & 255;
             if (ec == 101 || ec == 69) {
                 pos = pos + 1;
                 bool eneg = false;
                 if (pos < len) {
-                    int sc = json[pos] & 255;
+                    int sc = sp[pos] & 255;
                     if (sc == 45) { eneg = true; pos = pos + 1; }
                     else if (sc == 43) { pos = pos + 1; }
                 }
                 if (pos >= len) { return -1; }
-                int ed = (json[pos] & 255) - 48;
+                int ed = (sp[pos] & 255) - 48;
                 if (ed < 0 || ed > 9) { return -1; }
                 int ex = 0;
                 while (pos < len) {
-                    int d = (json[pos] & 255) - 48;
+                    int d = (sp[pos] & 255) - 48;
                     if (d < 0 || d > 9) { break; }
                     if (ex < 100000000) { ex = ex * 10 + d; }
                     pos = pos + 1;
@@ -163,60 +156,209 @@ internal class JsonDirectReader {
                 v = v / JsonValue.Pow10Tab[0 - e];
             }
         }
-        if (neg) {
-            value = v == 0.0 ? -0.0 : (0.0 - v);
-        } else {
-            value = v;
-        }
+        value = neg ? (v == 0.0 ? -0.0 : (0.0 - v)) : v;
         return pos;
     }
 
-    // Skip an unmapped scalar value (plain string, bool, null, strict number).
-    private static int TrySkipScalar(string json, int pos, int len) {
+    private static int TrySkipScalar(nint ptr, Span<byte> sp, int pos, int len) {
         if (pos >= len) { return -1; }
-        int c = json[pos] & 255;
+        int c = sp[pos] & 255;
         if (c == 34) {
-            int end = JsonDirectReader.ScanPlainString(json, pos + 1, len);
+            int end = JsonDirectReader.ScanPlainString(ptr, sp, pos + 1, len);
             return end < 0 ? -1 : end + 1;
         }
         if (c == 116) {
-            if (pos + 4 <= len && (json[pos + 1] & 255) == 114 && (json[pos + 2] & 255) == 117 && (json[pos + 3] & 255) == 101) {
+            if (pos + 4 <= len && (sp[pos + 1] & 255) == 114 && (sp[pos + 2] & 255) == 117 && (sp[pos + 3] & 255) == 101) {
                 return pos + 4;
             }
             return -1;
         }
         if (c == 102) {
-            if (pos + 5 <= len && (json[pos + 1] & 255) == 97 && (json[pos + 2] & 255) == 108 && (json[pos + 3] & 255) == 115 && (json[pos + 4] & 255) == 101) {
+            if (pos + 5 <= len && (sp[pos + 1] & 255) == 97 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 115 && (sp[pos + 4] & 255) == 101) {
                 return pos + 5;
             }
             return -1;
         }
         if (c == 110) {
-            if (pos + 4 <= len && (json[pos + 1] & 255) == 117 && (json[pos + 2] & 255) == 108 && (json[pos + 3] & 255) == 108) {
+            if (pos + 4 <= len && (sp[pos + 1] & 255) == 117 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 108) {
                 return pos + 4;
             }
             return -1;
         }
         if (c == 45 || (c >= 48 && c <= 57)) {
             double ignored = 0.0;
-            return JsonDirectReader.TryParseDouble(json, pos, len, out ignored);
+            return JsonDirectReader.TryParseDouble(sp, pos, len, out ignored);
         }
         return -1;
+    }
+
+    // ---- Public zero-tape primitives for compile-time static DTO codecs ----
+
+    public static int DirectOpenObject(string json, out int len) {
+        if (json == null || JsonDoc.MaxDepth < 1) {
+            len = 0;
+            return -1;
+        }
+        int n = json.Length;
+        len = n;
+        if (n < 2) { return -1; }
+        nint ptr = (nint)json;
+        Span<byte> sp = new Span<byte>(ptr, n);
+        int pos = 0;
+        if ((sp[0] & 255) != 123) {
+            pos = JsonDirectReader.SkipWs(ptr, sp, 0, n);
+            if (pos >= n || (sp[pos] & 255) != 123) { return -1; }
+        }
+        pos = pos + 1;
+        if (pos < n) {
+            int c0 = sp[pos] & 255;
+            if (c0 == 32 || c0 == 9 || c0 == 10 || c0 == 13) {
+                pos = JsonDirectReader.SkipWs(ptr, sp, pos, n);
+            }
+        }
+        return pos < n ? pos : -1;
+    }
+
+    public static int DirectReadKey(string json, int pos, int len, out int kStart, out int kLen) {
+        nint ptr = (nint)json;
+        Span<byte> sp = new Span<byte>(ptr, len);
+        if (pos >= len || (sp[pos] & 255) != 34) {
+            kStart = 0;
+            kLen = 0;
+            return -1;
+        }
+        int ks = pos + 1;
+        int ke = JsonDirectReader.ScanPlainString(ptr, sp, ks, len);
+        if (ke < 0) {
+            kStart = 0;
+            kLen = 0;
+            return -1;
+        }
+        kStart = ks;
+        kLen = ke - ks;
+        pos = ke + 1;
+        if (pos < len && (sp[pos] & 255) != 58) {
+            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+        }
+        if (pos >= len || (sp[pos] & 255) != 58) { return -1; }
+        pos = pos + 1;
+        if (pos < len) {
+            int cw = sp[pos] & 255;
+            if (cw == 32 || cw == 9 || cw == 10 || cw == 13) {
+                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+            }
+        }
+        return pos < len ? pos : -1;
+    }
+
+    public static bool DirectKeyEquals(string json, int kStart, int kLen, string expected) {
+        if (expected == null || kLen != expected.Length) { return false; }
+        return kLen == 0 || Buffer.SequenceEqual(json, kStart, expected, 0, kLen);
+    }
+
+    public static int DirectTryNull(string json, int pos, int len) {
+        if (pos >= len) { return -1; }
+        Span<byte> sp = new Span<byte>((nint)json, len);
+        if ((sp[pos] & 255) != 110) { return 0; }
+        if (pos + 4 <= len && (sp[pos + 1] & 255) == 117 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 108) {
+            return pos + 4;
+        }
+        return -1;
+    }
+
+    public static int DirectReadString(string json, int pos, int len, out string val) {
+        val = "";
+        nint ptr = (nint)json;
+        Span<byte> sp = new Span<byte>(ptr, len);
+        if (pos >= len || (sp[pos] & 255) != 34) { return -1; }
+        int vs = pos + 1;
+        int ve = JsonDirectReader.ScanPlainString(ptr, sp, vs, len);
+        if (ve < 0) { return -1; }
+        val = ve == vs ? "" : json.Substring(vs, ve - vs);
+        return ve + 1;
+    }
+
+    public static int DirectReadInt64(string json, int pos, int len, out long val) {
+        Span<byte> sp = new Span<byte>((nint)json, len);
+        return JsonDirectReader.TryParseInt64(sp, pos, len, out val);
+    }
+
+    public static int DirectReadDouble(string json, int pos, int len, out double val) {
+        Span<byte> sp = new Span<byte>((nint)json, len);
+        return JsonDirectReader.TryParseDouble(sp, pos, len, out val);
+    }
+
+    public static int DirectReadBool(string json, int pos, int len, out bool val) {
+        val = false;
+        if (pos >= len) { return -1; }
+        Span<byte> sp = new Span<byte>((nint)json, len);
+        int vc = sp[pos] & 255;
+        if (vc == 116 && pos + 4 <= len && (sp[pos + 1] & 255) == 114 && (sp[pos + 2] & 255) == 117 && (sp[pos + 3] & 255) == 101) {
+            val = true;
+            return pos + 4;
+        }
+        if (vc == 102 && pos + 5 <= len && (sp[pos + 1] & 255) == 97 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 115 && (sp[pos + 4] & 255) == 101) {
+            val = false;
+            return pos + 5;
+        }
+        return -1;
+    }
+
+    public static int DirectSkipScalar(string json, int pos, int len) {
+        nint ptr = (nint)json;
+        Span<byte> sp = new Span<byte>(ptr, len);
+        return JsonDirectReader.TrySkipScalar(ptr, sp, pos, len);
+    }
+
+    public static int DirectNextPropOrEnd(string json, int pos, int len, out bool done) {
+        done = false;
+        nint ptr = (nint)json;
+        Span<byte> sp = new Span<byte>(ptr, len);
+        if (pos < len) {
+            int s0 = sp[pos] & 255;
+            if (s0 != 44 && s0 != 125) {
+                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+            }
+        }
+        if (pos >= len) { return -1; }
+        int sep = sp[pos] & 255;
+        if (sep == 44) {
+            pos = pos + 1;
+            if (pos < len && (sp[pos] & 255) != 34) {
+                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+            }
+            return pos < len ? pos : -1;
+        }
+        if (sep == 125) {
+            done = true;
+            return pos + 1;
+        }
+        return -1;
+    }
+
+    public static bool DirectCheckEof(string json, int pos, int len) {
+        if (pos < len) {
+            nint ptr = (nint)json;
+            Span<byte> sp = new Span<byte>(ptr, len);
+            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+        }
+        return pos == len;
     }
 
     internal static object TryDeserializeObject(string json, TypeInfo ti, JsonTypeMapping mapping) {
         nint ptr = (nint)json;
         int len = json.Length;
+        Span<byte> sp = new Span<byte>(ptr, len);
         int pos = 0;
-        if (pos < len && (json[pos] & 255) != 123) {
-            pos = JsonDirectReader.SkipWs(json, pos, len);
+        if (pos < len && (sp[pos] & 255) != 123) {
+            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
         }
-        if (pos >= len || (json[pos] & 255) != 123) { return null; }
+        if (pos >= len || (sp[pos] & 255) != 123) { return null; }
         pos = pos + 1;
         if (pos < len) {
-            int c0 = json[pos] & 255;
+            int c0 = sp[pos] & 255;
             if (c0 == 32 || c0 == 9 || c0 == 10 || c0 == 13) {
-                pos = JsonDirectReader.SkipWs(json, pos, len);
+                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
             }
         }
         if (pos >= len) { return null; }
@@ -227,25 +369,25 @@ internal class JsonDirectReader {
         long seenMask = 0L;
         int hint = 0;
 
-        if ((json[pos] & 255) == 125) {
+        if ((sp[pos] & 255) == 125) {
             pos = pos + 1;
         } else {
             while (true) {
-                if (pos >= len || (json[pos] & 255) != 34) { return null; }
+                if (pos >= len || (sp[pos] & 255) != 34) { return null; }
                 int kStart = pos + 1;
-                int kEnd = JsonDirectReader.ScanPlainString(json, kStart, len);
+                int kEnd = JsonDirectReader.ScanPlainString(ptr, sp, kStart, len);
                 if (kEnd < 0) { return null; }
                 int kLen = kEnd - kStart;
                 pos = kEnd + 1;
-                if (pos < len && (json[pos] & 255) != 58) {
-                    pos = JsonDirectReader.SkipWs(json, pos, len);
+                if (pos < len && (sp[pos] & 255) != 58) {
+                    pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
                 }
-                if (pos >= len || (json[pos] & 255) != 58) { return null; }
+                if (pos >= len || (sp[pos] & 255) != 58) { return null; }
                 pos = pos + 1;
                 if (pos < len) {
-                    int cw = json[pos] & 255;
+                    int cw = sp[pos] & 255;
                     if (cw == 32 || cw == 9 || cw == 10 || cw == 13) {
-                        pos = JsonDirectReader.SkipWs(json, pos, len);
+                        pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
                     }
                 }
                 if (pos >= len) { return null; }
@@ -264,7 +406,7 @@ internal class JsonDirectReader {
                 }
 
                 if (matchIdx < 0) {
-                    pos = JsonDirectReader.TrySkipScalar(json, pos, len);
+                    pos = JsonDirectReader.TrySkipScalar(ptr, sp, pos, len);
                     if (pos < 0) { return null; }
                 } else {
                     long bit = 1L << matchIdx;
@@ -272,9 +414,9 @@ internal class JsonDirectReader {
                     seenMask = seenMask | bit;
 
                     JsonMemberMapping field = fields[matchIdx];
-                    int vc = json[pos] & 255;
+                    int vc = sp[pos] & 255;
                     if (vc == 110) {
-                        if (pos + 4 <= len && (json[pos + 1] & 255) == 117 && (json[pos + 2] & 255) == 108 && (json[pos + 3] & 255) == 108) {
+                        if (pos + 4 <= len && (sp[pos + 1] & 255) == 117 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 108) {
                             pos = pos + 4;
                         } else {
                             return null;
@@ -285,31 +427,31 @@ internal class JsonDirectReader {
                         if (kind == JsonMemberKind.String) {
                             if (vc != 34) { return null; }
                             int vStart = pos + 1;
-                            int vEnd = JsonDirectReader.ScanPlainString(json, vStart, len);
+                            int vEnd = JsonDirectReader.ScanPlainString(ptr, sp, vStart, len);
                             if (vEnd < 0) { return null; }
                             string sv = vEnd == vStart ? "" : json.Substring(vStart, vEnd - vStart);
                             obj.SetFieldStringAt(fidx, sv);
                             pos = vEnd + 1;
                         } else if (kind == JsonMemberKind.Int || kind == JsonMemberKind.UnsignedInt) {
                             long iv = 0L;
-                            pos = JsonDirectReader.TryParseInt64(json, pos, len, out iv);
+                            pos = JsonDirectReader.TryParseInt64(sp, pos, len, out iv);
                             if (pos < 0) { return null; }
                             obj.SetFieldIntAt(fidx, (int)iv);
                         } else if (kind == JsonMemberKind.Long || kind == JsonMemberKind.UnsignedLong) {
                             long lv = 0L;
-                            pos = JsonDirectReader.TryParseInt64(json, pos, len, out lv);
+                            pos = JsonDirectReader.TryParseInt64(sp, pos, len, out lv);
                             if (pos < 0) { return null; }
                             obj.SetFieldLongAt(fidx, lv);
                         } else if (kind == JsonMemberKind.Double) {
                             double dv = 0.0;
-                            pos = JsonDirectReader.TryParseDouble(json, pos, len, out dv);
+                            pos = JsonDirectReader.TryParseDouble(sp, pos, len, out dv);
                             if (pos < 0) { return null; }
                             obj.SetFieldDoubleAt(fidx, dv);
                         } else if (kind == JsonMemberKind.Bool) {
-                            if (vc == 116 && pos + 4 <= len && (json[pos + 1] & 255) == 114 && (json[pos + 2] & 255) == 117 && (json[pos + 3] & 255) == 101) {
+                            if (vc == 116 && pos + 4 <= len && (sp[pos + 1] & 255) == 114 && (sp[pos + 2] & 255) == 117 && (sp[pos + 3] & 255) == 101) {
                                 obj.SetFieldBoolAt(fidx, true);
                                 pos = pos + 4;
-                            } else if (vc == 102 && pos + 5 <= len && (json[pos + 1] & 255) == 97 && (json[pos + 2] & 255) == 108 && (json[pos + 3] & 255) == 115 && (json[pos + 4] & 255) == 101) {
+                            } else if (vc == 102 && pos + 5 <= len && (sp[pos + 1] & 255) == 97 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 115 && (sp[pos + 4] & 255) == 101) {
                                 obj.SetFieldBoolAt(fidx, false);
                                 pos = pos + 5;
                             } else {
@@ -322,17 +464,17 @@ internal class JsonDirectReader {
                 }
 
                 if (pos < len) {
-                    int s0 = json[pos] & 255;
+                    int s0 = sp[pos] & 255;
                     if (s0 != 44 && s0 != 125) {
-                        pos = JsonDirectReader.SkipWs(json, pos, len);
+                        pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
                     }
                 }
                 if (pos >= len) { return null; }
-                int sep = json[pos] & 255;
+                int sep = sp[pos] & 255;
                 if (sep == 44) {
                     pos = pos + 1;
-                    if (pos < len && (json[pos] & 255) != 34) {
-                        pos = JsonDirectReader.SkipWs(json, pos, len);
+                    if (pos < len && (sp[pos] & 255) != 34) {
+                        pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
                     }
                     continue;
                 }
@@ -345,7 +487,7 @@ internal class JsonDirectReader {
         }
 
         if (pos < len) {
-            pos = JsonDirectReader.SkipWs(json, pos, len);
+            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
             if (pos != len) { return null; }
         }
 

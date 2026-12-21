@@ -142,24 +142,14 @@ public partial class JsonDoc {
         doc.root = 0;
     }
 
-    private static byte[] CopyScopedInput(string src, JsonScratch sc, JsonParseLimits limits) {
+    private static void ValidateStringInput(string src, JsonParseLimits limits) {
         int len = src.Length;
         if (limits != null) { limits.CheckLength(len); }
         if (len > int.MaxValue - 32) { throw new JsonException("JSON source too large"); }
-        byte[] input;
-        if (len <= JsonScratch.MaxRetainedSourceBytes) {
-            sc.EnsureCapacity(len, 0, 0);
-            input = sc.buf;
-        } else {
-            // Oversized input belongs to this scope, including when parsing fails.
-            input = new byte[len + 32];
-        }
-        Buffer.CopyString(src, 0, input, 0, len);
-        return input;
     }
 
     internal static JsonDoc BorrowParse(string src, JsonScratch sc, bool deferEscapes, JsonParseLimits limits) {
-        byte[] input = JsonDoc.CopyScopedInput(src, sc, limits);
+        JsonDoc.ValidateStringInput(src, limits);
         JsonDoc doc = sc.scratchDoc;
         if (doc == null) {
             doc = new JsonDoc();
@@ -173,7 +163,7 @@ public partial class JsonDoc {
         doc.escPool = null;
         doc.deferredEscapeBuilder = null;
         doc.src = src;
-        doc.buf = input;
+        doc.buf = null;
         try {
             JsonDoc.ParseDocument(doc, src.Length, sc, deferEscapes, limits);
         } catch (Exception _ex) {
@@ -184,10 +174,10 @@ public partial class JsonDoc {
     }
 
     private static JsonDoc ParseBorrowed(string src, JsonScratch sc, bool deferEscapes, JsonParseLimits limits) {
-        byte[] input = JsonDoc.CopyScopedInput(src, sc, limits);
+        JsonDoc.ValidateStringInput(src, limits);
         JsonDoc doc = new JsonDoc();
         doc.src = src;
-        doc.buf = input;
+        doc.buf = null;
         JsonDoc.ParseDocument(doc, src.Length, sc, deferEscapes, limits);
         return doc;
     }
@@ -198,16 +188,9 @@ public partial class JsonDoc {
 
     public static JsonDoc Parse(string src, JsonParseLimits limits) {
         if (src == null) { throw new JsonException("JSON source cannot be null"); }
-        int len = src.Length;
-        if (limits != null) { limits.CheckLength(len); }
-        // buf 必须是本 doc 独占的缓冲：slots 里的键偏移指向它，
-        // doc 存活期间 Get() 都要在它上面比对。线程局部 scratch 池
-        // 会被任何一次后续 Parse 覆写，绝不能交给长命 doc（否则同线程
-        // 再解析一次就破坏老 doc 的键查找）。scratch 只复用 slots/pairs
-        // 暂存（ParseInternal 会拷出）与 ParseScoped 瞬时场景。
-        byte[] buf = new byte[len];
-        Buffer.CopyString(src, 0, buf, 0, len);
-        return JsonDoc.ParseInternal(buf, len, src, limits);
+        JsonDoc.ValidateStringInput(src, limits);
+        // 不可变源串 src 直接作为零拷贝字节缓冲读取，省去整份 byte[] 分配与拷贝。
+        return JsonDoc.ParseInternal(null, src.Length, src, limits);
     }
 
     // Tape offsets are relative to the start of the selected input.
@@ -259,13 +242,13 @@ public partial class JsonDoc {
     }
 
     private static void ParseDocument(JsonDoc doc, int len, JsonScratch sc, bool deferEscapes, JsonParseLimits limits) {
-        long result = JsonDoc.ParseTape(doc.buf, len, sc.slots, sc.slots.Length, sc.pairs, sc.pairs.Length,
+        long result = JsonDoc.ParseTapeStr(doc.src, len, sc.slots, sc.slots.Length, sc.pairs, sc.pairs.Length,
         sc.fr, sc.counts, doc, deferEscapes, limits);
         if (result < 0) {
             throw new JsonException("Malformed JSON at position " + Convert.ToString((int)(-1 - result)));
         }
         if (result != 0) { throw new JsonException("Invalid JSON parse workspace"); }
-        int pos = JsonScan.SkipWhitespace((nint)doc.buf, (int)sc.counts[2], len);
+        int pos = JsonScan.SkipWhitespace((nint)doc.src, (int)sc.counts[2], len);
         if (pos < len) {
             throw new JsonException("Malformed JSON at position " + Convert.ToString(pos));
         }
@@ -310,13 +293,16 @@ public partial class JsonDoc {
     }
 
     public static long ParsePureFast(byte[] buf, int len, JsonSlot[] sl, int slotCap, JsonPair[] pr, int pairCap, int[] fr, long[] counts) {
-        long result = JsonDoc.ParseTape(buf, len, sl, slotCap, pr, pairCap, fr, counts, null, false, null);
+        if (buf == null || len < 0 || len > buf.Length) {
+            throw new JsonException("Invalid JSON parse workspace");
+        }
+        long result = JsonDoc.ParseTapeStr(buf.ToStr(0, len), len, sl, slotCap, pr, pairCap, fr, counts, null, false, null);
         return result > 0 ? -1L - result : result;
     }
 
     // 0 = success, 1 = escape pooling disabled, 2 = insufficient fixed workspace.
     // With a document, tape arrays may grow. Syntax errors report -(position + 1).
-    private static long ParseTape(byte[] buf, int len, JsonSlot[] sl, int slotCap, JsonPair[] pr, int pairCap, int[] fr, long[] counts, JsonDoc doc, bool deferEscapes, JsonParseLimits limits) {
+    private static long ParseTapeStr(string buf, int len, JsonSlot[] sl, int slotCap, JsonPair[] pr, int pairCap, int[] fr, long[] counts, JsonDoc doc, bool deferEscapes, JsonParseLimits limits) {
         if (buf == null || len < 0 || len > buf.Length || sl == null || pr == null
         || slotCap < 0 || slotCap > sl.Length || pairCap < 0 || pairCap > pr.Length
         || fr == null || counts == null || counts.Length < 3) {
@@ -377,7 +363,7 @@ public partial class JsonDoc {
                     int stopAt = -1 - res;
                     if ((buf[stopAt] & 255) != 92) { return (long)res; }
                     if (doc == null) { return 1L; }
-                    pos = doc.ReadEscaped(buf, len, start, stopAt, ref escaped);
+                    pos = doc.ReadEscapedStr(buf, len, start, stopAt, ref escaped);
                     if (pos < 0) { return (long)pos; }
                     pr[pi].keyStart = -1;
                     pr[pi].keyLen = doc.escPool.Count - 1;
@@ -426,11 +412,11 @@ public partial class JsonDoc {
                     if ((buf[escapeAt] & 255) != 92) { return (long)res; }
                     if (doc == null) { return 1L; }
                     if (deferEscapes) {
-                        pos = JsonDoc.ValidateEscaped(doc.src, buf, len, escapeAt);
+                        pos = JsonDoc.ValidateEscapedStr(buf, len, escapeAt);
                         if (pos < 0) { return (long)pos; }
                         sl[vslot] = JsonDoc.DeferredStringSlot(start, escapeAt);
                     } else {
-                        pos = doc.ReadEscaped(buf, len, start, escapeAt, ref escaped);
+                        pos = doc.ReadEscapedStr(buf, len, start, escapeAt, ref escaped);
                         if (pos < 0) { return (long)pos; }
                         sl[vslot].a = -256L | 3L;
                         sl[vslot].b = (long)(doc.escPool.Count - 1);
@@ -499,17 +485,17 @@ public partial class JsonDoc {
                     continue;
                 }
             } else if (c == 116) {
-                if (len - pos < 4 || buf[pos + 1] != 114 || buf[pos + 2] != 117 || buf[pos + 3] != 101) { return (long)(-1 - pos); }
+                if (len - pos < 4 || (buf[pos + 1] & 255) != 114 || (buf[pos + 2] & 255) != 117 || (buf[pos + 3] & 255) != 101) { return (long)(-1 - pos); }
                 sl[vslot].a = 1L;
                 sl[vslot].b = 0L;
                 pos = pos + 4;
             } else if (c == 102) {
-                if (len - pos < 5 || buf[pos + 1] != 97 || buf[pos + 2] != 108 || buf[pos + 3] != 115 || buf[pos + 4] != 101) { return (long)(-1 - pos); }
+                if (len - pos < 5 || (buf[pos + 1] & 255) != 97 || (buf[pos + 2] & 255) != 108 || (buf[pos + 3] & 255) != 115 || (buf[pos + 4] & 255) != 101) { return (long)(-1 - pos); }
                 sl[vslot].a = 6L;
                 sl[vslot].b = 0L;
                 pos = pos + 5;
             } else if (c == 110) {
-                if (len - pos < 4 || buf[pos + 1] != 117 || buf[pos + 2] != 108 || buf[pos + 3] != 108) { return (long)(-1 - pos); }
+                if (len - pos < 4 || (buf[pos + 1] & 255) != 117 || (buf[pos + 2] & 255) != 108 || (buf[pos + 3] & 255) != 108) { return (long)(-1 - pos); }
                 sl[vslot].a = 0L;
                 sl[vslot].b = 0L;
                 pos = pos + 4;
@@ -898,9 +884,9 @@ public partial class JsonDoc {
         return pos;
     }
 
-    private int ReadEscaped(byte[] buf, int len, int start, int escapeAt, ref StringBuilder escaped) {
+    private int ReadEscapedStr(string src, int len, int start, int escapeAt, ref StringBuilder escaped) {
         if (this.escPool == null) { this.escPool = new List<string>(); }
-        return JsonDoc.DecodeEscaped(this.escPool, this.src, buf, len, start, escapeAt, ref escaped);
+        return JsonDoc.DecodeEscapedStr(this.escPool, src, len, start, escapeAt, ref escaped);
     }
 
     // 转义 token 物化：前缀 (start..esc) 原文进池，再从 esc（首个
@@ -914,14 +900,19 @@ public partial class JsonDoc {
     }
 
     private static int DecodeEscaped(List<string> pool, string src, byte[] buf, int len, int start, int esc, ref StringBuilder escaped) {
+        return JsonDoc.DecodeEscapedStr(pool, src, len, start, esc, ref escaped);
+    }
+
+    private static int DecodeEscapedStr(List<string> pool, string src, int len, int start, int esc, ref StringBuilder escaped) {
         // ToString copies the result into the pool, so the next token can reuse the builder.
         if (escaped == null) { escaped = new StringBuilder(); }
         StringBuilder sb = escaped;
         sb.Clear();
-        if (esc > start) { sb.Append(new StringView((nint)src + (nint)start, esc - start)); }
+        nint srcPtr = (nint)src;
+        if (esc > start) { sb.Append(new StringView(srcPtr + (nint)start, esc - start)); }
         int pos = esc;
         while (pos < len) {
-            int c = buf[pos] & 255;
+            int c = src[pos] & 255;
             if (c < 32 && c != 9 && c != 10 && c != 13) { return -1 - pos; }
             if (c == 34) {
                 pos = pos + 1;
@@ -932,7 +923,7 @@ public partial class JsonDoc {
                 return pos;
             }
             if (c == 92 && pos + 1 < len) {
-                int n2 = buf[pos + 1] & 255;
+                int n2 = src[pos + 1] & 255;
                 if (n2 == 110) { sb.Append("\n"); }
                 else if (n2 == 116) { sb.Append("\t"); }
                 else if (n2 == 114) { sb.Append("\r"); }
@@ -948,7 +939,7 @@ public partial class JsonDoc {
                     if (cp < 0) { return -1 - escStart; }
                     pos = pos + 4;
                     if (cp >= 55296 && cp <= 56319 && pos + 5 < len
-                    && (buf[pos] & 255) == 92 && (buf[pos + 1] & 255) == 117) {
+                    && (src[pos] & 255) == 92 && (src[pos + 1] & 255) == 117) {
                         int lo = JsonScan.Hex4(src, pos + 2, len);
                         if (lo >= 56320 && lo <= 57343) {
                             cp = 65536 + ((cp - 55296) << 10) + (lo - 56320);
@@ -963,23 +954,27 @@ public partial class JsonDoc {
                 }
                 pos = pos + 2;
             } else {
-                int scan = JsonScan.StringEnd((nint)buf, pos, len);
+                int scan = JsonScan.StringEnd(srcPtr, pos, len);
                 int stop2 = scan < 0 ? -1 - scan : scan;
                 // stop2==pos 说明当前字节是 '\' 但已到末尾（pos+1==len），直接报错收口。
                 if (stop2 == pos) { return -1 - pos; }
-                sb.Append(new StringView((nint)src + (nint)pos, stop2 - pos));
+                sb.Append(new StringView(srcPtr + (nint)pos, stop2 - pos));
                 pos = stop2;
             }
         }
         return -1 - pos;
     }
 
-    // Scan escape syntax, reject raw NUL bytes, and locate the closing quote.
     private static int ValidateEscaped(string src, byte[] buf, int len, int escapeAt) {
-        nint address = (nint)buf;
+        return JsonDoc.ValidateEscapedStr(src, len, escapeAt);
+    }
+
+    // Scan escape syntax, reject raw NUL bytes, and locate the closing quote.
+    private static int ValidateEscapedStr(string src, int len, int escapeAt) {
+        nint address = (nint)src;
         while (true) {
-            if (escapeAt >= len || (buf[escapeAt] & 255) != 92 || len - escapeAt < 2) { return -1 - escapeAt; }
-            int code = buf[escapeAt + 1] & 255;
+            if (escapeAt >= len || (src[escapeAt] & 255) != 92 || len - escapeAt < 2) { return -1 - escapeAt; }
+            int code = src[escapeAt + 1] & 255;
             int end = escapeAt + 2;
             if (code == 117) {
                 if (JsonScan.Hex4(src, end, len) < 0) { return -1 - escapeAt; }
@@ -1005,7 +1000,7 @@ public partial class JsonDoc {
         long payload = this.slots[at].b;
         if (this.escPool == null) { this.escPool = new List<string>(); }
         StringBuilder builder = this.deferredEscapeBuilder;
-        int pos = JsonDoc.DecodeEscaped(this.escPool, this.src, this.buf, this.src.Length,
+        int pos = JsonDoc.DecodeEscapedStr(this.escPool, this.src, this.src.Length,
         (int)(payload >> 32), (int)payload, ref builder);
         if (pos < 0) { throw new JsonException("Malformed JSON at position " + Convert.ToString(-1 - pos)); }
         this.deferredEscapeBuilder = builder;
@@ -1013,6 +1008,59 @@ public partial class JsonDoc {
         this.slots[at].b = (long)index;
         this.slots[at].a = -256L | 3L;
         return this.escPool[index];
+    }
+
+    internal static double DoubleInRangeStr(string buf, int from, int to) {
+        int i = from;
+        bool neg = false;
+        if (i < to && (buf[i] & 255) == 45) { neg = true; i = i + 1; }
+        else if (i < to && (buf[i] & 255) == 43) { i = i + 1; }
+        long mant = 0;
+        int exp10 = 0;
+        bool roundUp = false;
+        bool seenDigit = false;
+        while (i < to) {
+            int d = (buf[i] & 255) - 48;
+            if (d < 0 || d > 9) { break; }
+            seenDigit = true;
+            if (mant < 100000000000000000) { mant = mant * 10 + d; }
+            else { if (!roundUp && d >= 5) { roundUp = true; } exp10 = exp10 + 1; }
+            i = i + 1;
+        }
+        if (i < to && (buf[i] & 255) == 46) {
+            i = i + 1;
+            while (i < to) {
+                int d = (buf[i] & 255) - 48;
+                if (d < 0 || d > 9) { break; }
+                seenDigit = true;
+                if (mant < 100000000000000000) { mant = mant * 10 + d; exp10 = exp10 - 1; }
+                else { if (!roundUp && d >= 5) { roundUp = true; } }
+                i = i + 1;
+            }
+        }
+        if (!seenDigit) { return 0.0; }
+        if (i < to && ((buf[i] & 255) == 101 || (buf[i] & 255) == 69)) {
+            i = i + 1;
+            bool eneg = false;
+            if (i < to && (buf[i] & 255) == 45) { eneg = true; i = i + 1; }
+            else if (i < to && (buf[i] & 255) == 43) { i = i + 1; }
+            int ex = 0;
+            while (i < to) {
+                int d = (buf[i] & 255) - 48;
+                if (d < 0 || d > 9) { break; }
+                if (ex < 100000000) { ex = ex * 10 + d; }
+                i = i + 1;
+            }
+            if (eneg) { exp10 = exp10 - ex; } else { exp10 = exp10 + ex; }
+        }
+        if (roundUp) { mant = mant + 1; }
+        double v = mant;
+        int e = exp10;
+        if (e > 350) { e = 350; } else if (e < -350) { e = -350; }
+        while (e > 22) { v = v * 1e22; e = e - 22; }
+        while (e < -22) { v = v / 1e22; e = e + 22; }
+        v = e >= 0 ? (v * JsonValue.Pow10Tab[e]) : (v / JsonValue.Pow10Tab[0 - e]);
+        return neg ? (v == 0.0 ? -0.0 : (0.0 - v)) : v;
     }
 
     // 就地解析 [from, to) 的浮点 token。运算顺序与

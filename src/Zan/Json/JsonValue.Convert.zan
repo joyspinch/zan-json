@@ -849,22 +849,22 @@ public partial class JsonValue {
         }
         int slen = (int)doc.slots[at].b;
         if (slen <= 0) { return ""; }
-        byte[] buf = doc.buf;
-        if (valPool != null && slen <= 32 && buf != null && start <= buf.Length && slen <= buf.Length - start) {
-            int first = buf[start] & 255;
-            int mid = buf[start + (slen >> 1)] & 255;
-            int last = buf[start + slen - 1] & 255;
+        string src = doc.src;
+        if (valPool != null && slen <= 32 && src != null && start <= src.Length && slen <= src.Length - start) {
+            int first = src[start] & 255;
+            int mid = src[start + (slen >> 1)] & 255;
+            int last = src[start + slen - 1] & 255;
             int h = (slen * 33 + first * 17 + mid * 7 + last) & 255;
             string cached = valPool[h];
             if (cached != null && cached.Length == slen &&
-                Buffer.SequenceEqual(buf, start, cached, 0, slen)) {
+                Buffer.SequenceEqual(src, start, cached, 0, slen)) {
                 return cached;
             }
-            string s = doc.src.Substring(start, slen);
+            string s = src.Substring(start, slen);
             valPool[h] = s;
             return s;
         }
-        return doc.src.Substring(start, slen);
+        return src.Substring(start, slen);
     }
 
     private static bool IsFloatingSlot(JsonDoc doc, int at) {
@@ -875,8 +875,9 @@ public partial class JsonValue {
         if (length < 19) { return true; }
         int start = (int)(header >> 8);
         int end = start + length;
+        string src = doc.src;
         for (int i = start; i < end; i++) {
-            int c = doc.buf[i] & 255;
+            int c = src[i] & 255;
             if (c == 46 || c == 101 || c == 69) { return true; }
         }
         return false;
@@ -909,13 +910,13 @@ public partial class JsonValue {
         if (keyLen <= 0 || src == null || keyStart > src.Length || keyLen > src.Length - keyStart) {
             return "";
         }
-        if (keyLen <= JsonScratch.MaxCachedKeyBytes && pool != null && buf != null && keyStart <= buf.Length && keyLen <= buf.Length - keyStart) {
-            int first = buf[keyStart] & 255;
-            int last = buf[keyStart + keyLen - 1] & 255;
+        if (keyLen <= JsonScratch.MaxCachedKeyBytes && pool != null) {
+            int first = src[keyStart] & 255;
+            int last = src[keyStart + keyLen - 1] & 255;
             int h = (keyLen * 33 + first * 17 + last) & 255;
             string cached = pool[h];
             if (cached != null && cached.Length == keyLen &&
-                Buffer.SequenceEqual(buf, keyStart, cached, 0, keyLen)) {
+                Buffer.SequenceEqual(src, keyStart, cached, 0, keyLen)) {
                 return cached;
             }
             string s = src.Substring(keyStart, keyLen);
@@ -932,14 +933,14 @@ public partial class JsonValue {
         }
         int slen = (int)sl.b;
         if (slen <= 0) { return ""; }
-        if (valPool != null && slen <= 32 && buf != null && start <= buf.Length && slen <= buf.Length - start) {
-            int first = buf[start] & 255;
-            int mid = buf[start + (slen >> 1)] & 255;
-            int last = buf[start + slen - 1] & 255;
+        if (valPool != null && slen <= 32 && src != null && start <= src.Length && slen <= src.Length - start) {
+            int first = src[start] & 255;
+            int mid = src[start + (slen >> 1)] & 255;
+            int last = src[start + slen - 1] & 255;
             int h = (slen * 33 + first * 17 + mid * 7 + last) & 255;
             string cached = valPool[h];
             if (cached != null && cached.Length == slen &&
-                Buffer.SequenceEqual(buf, start, cached, 0, slen)) {
+                Buffer.SequenceEqual(src, start, cached, 0, slen)) {
                 return cached;
             }
             string s = src.Substring(start, slen);

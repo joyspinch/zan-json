@@ -84,11 +84,13 @@ public partial class JsonDoc {
     private int GetKeyRange(int at, string keySrc, int keyOff, int keyLen) {
         int p = this.FirstProperty(at);
         if (p < 0) { return -1; }
+        int k0 = keyLen > 0 ? (keySrc[keyOff] & 255) : -1;
+        string s = this.src;
         while (p >= 0) {
             JsonPair pair = this.pairs[p];
             int ks = pair.keyStart;
             if (ks >= 0) {
-                if (pair.keyLen == keyLen && (keyLen == 0 || Buffer.SequenceEqual(this.buf, ks, keySrc, keyOff, keyLen))) {
+                if (pair.keyLen == keyLen && (keyLen == 0 || ((s[ks] & 255) == k0 && (keyLen == 1 || Buffer.SequenceEqual(s, ks + 1, keySrc, keyOff + 1, keyLen - 1))))) {
                     return pair.valueSlot;
                 }
             } else {
@@ -108,7 +110,11 @@ public partial class JsonDoc {
         int ks = pair.keyStart;
         int keyLen = name.Length;
         if (ks >= 0) {
-            return pair.keyLen == keyLen && (keyLen == 0 || Buffer.SequenceEqual(this.buf, ks, name, 0, keyLen));
+            if (pair.keyLen != keyLen) { return false; }
+            if (keyLen == 0) { return true; }
+            string s = this.src;
+            if ((s[ks] & 255) != (name[0] & 255)) { return false; }
+            return keyLen == 1 || Buffer.SequenceEqual(s, ks + 1, name, 1, keyLen - 1);
         }
         return this.escPool[pair.keyLen] == name;
     }
@@ -151,7 +157,7 @@ public partial class JsonDoc {
 
     private StringView ViewOfKey(JsonPair pair) {
         if (pair.keyStart < 0) { return StringView.FromString(this.escPool[pair.keyLen]); }
-        return new StringView((nint)this.buf + (nint)pair.keyStart, pair.keyLen);
+        return new StringView((nint)this.src + (nint)pair.keyStart, pair.keyLen);
     }
 
     public int Get(string key) { return this.Get(this.root, key); }
@@ -173,7 +179,7 @@ public partial class JsonDoc {
         if (k == 7) {
             int ns = (int)(slots[at].a >> 8);
             int len = (int)slots[at].b;
-            return (int)JsonDoc.DoubleInRange(this.buf, ns, ns + len);
+            return (int)JsonDoc.DoubleInRangeStr(this.src, ns, ns + len);
         }
         if (k == 1) { return 1; }
         if (k == 6) { return 0; }
@@ -194,15 +200,15 @@ public partial class JsonDoc {
             // 纯整数形态数字按 64 位精确解析，避免超过 2^53 经 double 中转丢精度。
             bool intShape = len > 0;
             int idx = ns;
-            if (intShape && (this.buf[idx] & 255) == 45) { idx = idx + 1; }
+            if (intShape && (this.src[idx] & 255) == 45) { idx = idx + 1; }
             if (idx >= ns + len) { intShape = false; }
             while (intShape && idx < ns + len) {
-                int ch = this.buf[idx] & 255;
+                int ch = this.src[idx] & 255;
                 if (ch < 48 || ch > 57) { intShape = false; break; }
                 idx = idx + 1;
             }
             if (intShape) { return JsonValue.LongOf(this.src.Substring(ns, len)); }
-            return (long)JsonDoc.DoubleInRange(this.buf, ns, ns + len);
+            return (long)JsonDoc.DoubleInRangeStr(this.src, ns, ns + len);
         }
         if (k == 1) { return 1L; }
         if (k == 6) { return 0L; }
@@ -220,7 +226,7 @@ public partial class JsonDoc {
         if (k == 7) {
             int ns = (int)(slots[at].a >> 8);
             int len = (int)slots[at].b;
-            return JsonDoc.DoubleInRange(this.buf, ns, ns + len);
+            return JsonDoc.DoubleInRangeStr(this.src, ns, ns + len);
         }
         if (k == 1) { return 1.0; }
         if (k == 6) { return 0.0; }
@@ -260,7 +266,7 @@ public partial class JsonDoc {
             int start = (int)(a >> 8);
             if (start >= 0) {
                 int len = (int)slots[at].b;
-                return new StringView((nint)this.buf + (nint)start, len);
+                return new StringView((nint)this.src + (nint)start, len);
             }
             string s = start == JsonDoc.DeferredEscape ? this.DecodeDeferredStringAt(at) : escPool[(int)slots[at].b];
             return StringView.FromString(s);
@@ -268,7 +274,7 @@ public partial class JsonDoc {
         if (k == 7) {
             int ns = (int)(a >> 8);
             int len = (int)slots[at].b;
-            return new StringView((nint)this.buf + (nint)ns, len);
+            return new StringView((nint)this.src + (nint)ns, len);
         }
         return StringView.Empty();
     }
@@ -283,7 +289,7 @@ public partial class JsonDoc {
                 int ns = (int)(a >> 8);
                 int len = (int)slots[at].b;
                 if (len != expected.Length) { return false; }
-                return Buffer.SequenceEqual(this.buf, ns, expected, 0, len);
+                return Buffer.SequenceEqual(this.src, ns, expected, 0, len);
             }
             return false;
         }
@@ -291,7 +297,7 @@ public partial class JsonDoc {
         int elen = expected.Length;
         if (start >= 0) {
             if ((int)slots[at].b != elen) { return false; }
-            return Buffer.SequenceEqual(this.buf, start, expected, 0, elen);
+            return Buffer.SequenceEqual(this.src, start, expected, 0, elen);
         }
         if (start == JsonDoc.DeferredEscape) { return this.DecodeDeferredStringAt(at) == expected; }
         return escPool[(int)slots[at].b] == expected;
@@ -310,7 +316,7 @@ public partial class JsonDoc {
         if (k == 7) {
             int ns = (int)(slots[at].a >> 8);
             int len = (int)slots[at].b;
-            return (long)JsonDoc.DoubleInRange(this.buf, ns, ns + len) != 0L;
+            return (long)JsonDoc.DoubleInRangeStr(this.src, ns, ns + len) != 0L;
         }
         if (k == 3) { return this.StrOfSlot(at) == "true"; }
         return dflt;

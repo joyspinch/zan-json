@@ -37,7 +37,7 @@ public class FieldMapping {
                 field.Ignored = true;
             } else if (name == "JsonRequired" || name == "Required") {
                 field.Required = true;
-            } else if (name == "Key" || name == "PrimaryKey") {
+            } else if (name == "Key" || name == "PrimaryKey" || name == "Id") {
                 field.Primary = true;
             } else if ((name == "JsonDefault" || name == "DefaultValue") && attributes.MoveNextArgument()) {
                 char kind = attributes.ArgumentKind;

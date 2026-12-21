@@ -467,9 +467,9 @@ public class Json {
         if (valName == "string") {
             Dict<string, string> d = (Dict<string, string>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                string v = d[k];
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                string v = d.RawValueAt(raw);
                 if (v == null) { sb.Append("null"); }
                 else {
                     sb.Append("\"");
@@ -480,58 +480,58 @@ public class Json {
         } else if (valName == "int" || valKind == "enum") {
             Dict<string, int> d = (Dict<string, int>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                sb.Append(d[k]);
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                sb.Append(d.RawValueAt(raw));
             }
         } else if (valName == "short") {
             Dict<string, short> d = (Dict<string, short>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                sb.Append((int)d[k]);
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                sb.Append((int)d.RawValueAt(raw));
             }
         } else if (valName == "byte") {
             Dict<string, byte> d = (Dict<string, byte>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                sb.Append((int)d[k]);
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                sb.Append((int)d.RawValueAt(raw));
             }
         } else if (valName == "long") {
             Dict<string, long> d = (Dict<string, long>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                sb.Append(d[k]);
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                sb.Append(d.RawValueAt(raw));
             }
         } else if (valName == "double") {
             Dict<string, double> d = (Dict<string, double>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                Json.AppendFiniteDouble(sb, d[k]);
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                Json.AppendFiniteDouble(sb, d.RawValueAt(raw));
             }
         } else if (valName == "float") {
             Dict<string, float> d = (Dict<string, float>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                Json.AppendFiniteDouble(sb, (double)d[k]);
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                Json.AppendFiniteDouble(sb, (double)d.RawValueAt(raw));
             }
         } else if (valName == "bool") {
             Dict<string, bool> d = (Dict<string, bool>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                sb.Append(d[k] ? "true" : "false");
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                sb.Append(d.RawValueAt(raw) ? "true" : "false");
             }
         } else if (Json.IsJsonValueType(valName) || Json.IsJsonValueType(valTi.FullName)) {
             Dict<string, JsonValue> d = (Dict<string, JsonValue>)dictObj;
             int index = 0;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                JsonValue v = d[k];
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                JsonValue v = d.RawValueAt(raw);
                 if (v == null) { sb.Append("null"); }
                 else { v.WriteToAt(sb, depth + 1); }
             }
@@ -541,9 +541,9 @@ public class Json {
             bool valIsList = Json.IsListType(valName);
             bool valIsDict = Json.IsDictType(valName);
             JsonTypeMapping valMapping = (!valIsList && !valIsDict && valName != "object" && d.Count > 0) ? JsonTypeMapping.Get(valTi) : null;
-            foreach (string k in d) {
-                Json.AppendDictKey(sb, k, index++);
-                object v = d[k];
+            for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+                Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
+                object v = d.RawValueAt(raw);
                 if (v == null) {
                     sb.Append("null");
                 } else if (valIsList) {
