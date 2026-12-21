@@ -3,9 +3,9 @@ using System.Text;
 
 namespace Zan.Json;
 
-// 统一标准便捷门面 Json.Serialize<T> 与 Json.Deserialize<T>
-// 基于原生 TypeInfo 运行时反射驱动，彻底杜绝编译期代码生成器侵入。
-public class Json {
+// 统一标准便捷门面 Json.Serialize<T> / Json.Deserialize<T> / Json.Obj / Json.Arr / Json.Parse / Json.Doc
+// 基于原生 TypeInfo 与编译期 AOT 静态编解码协同驱动。
+public partial class Json {
     public static bool IsListType(string name) {
         return name != null && name.Length >= 5
             && name[0] == 'L' && name[1] == 'i' && name[2] == 's' && name[3] == 't' && name[4] == '<';
@@ -27,14 +27,8 @@ public class Json {
     }
 
     public static string Serialize<T>(T obj) {
-        if (obj == null) { return "null"; }
         StringBuilder sb = new StringBuilder();
-        IJsonStaticCodec codec = obj as IJsonStaticCodec;
-        if (codec != null) {
-            codec.ZanJsonWriteTo(sb, 0);
-            return sb.ToString();
-        }
-        Json.WriteTo(sb, typeof(T), (object)obj, 0);
+        Json.WriteAnyAt<T>(sb, obj, 0);
         return sb.ToString();
     }
 
@@ -134,6 +128,26 @@ public class Json {
             throw new Exception("Cannot deserialize null or empty JSON string");
         }
         TypeInfo ti = typeof(T);
+        string tname = ti.Name;
+        if (tname == "JsonRaw" || ti.FullName == "Zan.Json.JsonRaw") {
+            return (T)(object)new JsonRaw(json);
+        }
+        if (tname == "string" || tname == "int" || tname == "long" || tname == "double"
+                || tname == "float" || tname == "bool" || tname == "short" || tname == "byte" || ti.Kind == "enum") {
+            JsonDoc sdoc = JsonDoc.Parse(json, limits);
+            if (sdoc == null || sdoc.slotCount == 0) { throw new Exception("Invalid JSON root"); }
+            int r = sdoc.root;
+            if (tname == "string") {
+                return (T)(object)(sdoc.KindAt(r) == 0 ? (string)null : sdoc.StrAt(r, ""));
+            }
+            if (tname == "int" || ti.Kind == "enum") { return (T)(object)sdoc.IntAt(r, 0); }
+            if (tname == "short") { return (T)(object)(short)sdoc.IntAt(r, 0); }
+            if (tname == "byte") { return (T)(object)(byte)sdoc.IntAt(r, 0); }
+            if (tname == "long") { return (T)(object)sdoc.LongAt(r, 0L); }
+            if (tname == "double") { return (T)(object)sdoc.DoubleAt(r, 0.0); }
+            if (tname == "float") { return (T)(object)(float)sdoc.DoubleAt(r, 0.0); }
+            if (tname == "bool") { return (T)(object)sdoc.BoolAt(r, false); }
+        }
         JsonTypeMapping mapping = JsonTypeMapping.Get(ti);
         JsonMemberKind rk = mapping.RootKind;
         if (rk == JsonMemberKind.Value) {

@@ -773,6 +773,50 @@ public partial class JsonValue {
         return v.AsInt(dflt);
     }
 
+    public long PathLong(string path, long dflt) {
+        JsonValue v = PathGet(path);
+        if (v == null) { return dflt; }
+        return v.AsLong(dflt);
+    }
+
+    public double PathDouble(string path, double dflt) {
+        JsonValue v = PathGet(path);
+        if (v == null) { return dflt; }
+        return v.AsDouble(dflt);
+    }
+
+    public bool PathBool(string path, bool dflt) {
+        JsonValue v = PathGet(path);
+        if (v == null) { return dflt; }
+        return v.AsBool(dflt);
+    }
+
+    // 统一按默认值类型静态重载的键/路径读取器（直键走 O(1) 查找，含 '.' 走安全点分路径）
+    public string Get(string keyOrPath, string dflt) {
+        if (keyOrPath == null) { return dflt; }
+        return keyOrPath.IndexOf(".") >= 0 ? this.PathStr(keyOrPath, dflt) : this.Str(keyOrPath, dflt);
+    }
+
+    public int Get(string keyOrPath, int dflt) {
+        if (keyOrPath == null) { return dflt; }
+        return keyOrPath.IndexOf(".") >= 0 ? this.PathInt(keyOrPath, dflt) : this.Int(keyOrPath, dflt);
+    }
+
+    public long Get(string keyOrPath, long dflt) {
+        if (keyOrPath == null) { return dflt; }
+        return keyOrPath.IndexOf(".") >= 0 ? this.PathLong(keyOrPath, dflt) : this.Long(keyOrPath, dflt);
+    }
+
+    public double Get(string keyOrPath, double dflt) {
+        if (keyOrPath == null) { return dflt; }
+        return keyOrPath.IndexOf(".") >= 0 ? this.PathDouble(keyOrPath, dflt) : this.Double(keyOrPath, dflt);
+    }
+
+    public bool Get(string keyOrPath, bool dflt) {
+        if (keyOrPath == null) { return dflt; }
+        return keyOrPath.IndexOf(".") >= 0 ? this.PathBool(keyOrPath, dflt) : this.Bool(keyOrPath, dflt);
+    }
+
     // `key` 的 64 位整数值，缺失或类型不符时退回 `dflt`。
     public long Long(string key, long dflt) {
         JsonValue v = Get(key);

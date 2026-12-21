@@ -333,11 +333,25 @@ public partial class JsonDoc {
         return this.StrAt(slot, dflt);
     }
 
+    // `at`（对象槽位）下 `key` 的 32 位整数值，键缺失或类型不符时退回 `dflt`。
+    public int Int(int at, string key, int dflt) {
+        int slot = this.Get(at, key);
+        if (slot < 0) { return dflt; }
+        return this.IntAt(slot, dflt);
+    }
+
     // `at`（对象槽位）下 `key` 的 64 位整数值，键缺失或类型不符时退回 `dflt`。
     public long Long(int at, string key, long dflt) {
         int slot = this.Get(at, key);
         if (slot < 0) { return dflt; }
         return this.LongAt(slot, dflt);
+    }
+
+    // `at`（对象槽位）下 `key` 的浮点值，键缺失或类型不符时退回 `dflt`。
+    public double Double(int at, string key, double dflt) {
+        int slot = this.Get(at, key);
+        if (slot < 0) { return dflt; }
+        return this.DoubleAt(slot, dflt);
     }
 
     // `at`（对象槽位）下 `key` 的布尔值，键缺失或类型不符时退回 `dflt`。
@@ -346,6 +360,13 @@ public partial class JsonDoc {
         if (slot < 0) { return dflt; }
         return this.BoolAt(slot, dflt);
     }
+
+    // 统一按默认值类型静态重载的槽位字段读取器
+    public string Get(int at, string key, string dflt) { return this.Str(at, key, dflt); }
+    public int Get(int at, string key, int dflt) { return this.Int(at, key, dflt); }
+    public long Get(int at, string key, long dflt) { return this.Long(at, key, dflt); }
+    public double Get(int at, string key, double dflt) { return this.Double(at, key, dflt); }
+    public bool Get(int at, string key, bool dflt) { return this.Bool(at, key, dflt); }
 
     public string KeyAt(int at, int i) {
         if (at < 0 || at >= this.slotCount || i < 0 || (int)(slots[at].a & 255) != 5) { return ""; }
@@ -520,12 +541,23 @@ public partial class JsonDoc {
         return s >= 0 ? this.StrAt(s, dflt) : dflt;
     }
 
+    public double PathDouble(string path, double dflt) {
+        int s = this.Path(this.root, path);
+        return s >= 0 ? this.DoubleAt(s, dflt) : dflt;
+    }
+
     public bool PathBool(string path, bool dflt) {
         int s = this.Path(this.root, path);
         return s >= 0 ? this.BoolAt(s, dflt) : dflt;
     }
 
-    // ================= 便捷字段读取族 (开箱即用，支持直接键名或点分多级路径) =================
+    // ================= 便捷字段读取族 (支持直接键名或点分/下标多级路径，按默认值类型自动重载决议) =================
+    public string Get(string path, string dflt) { return this.GetString(path, dflt); }
+    public int Get(string path, int dflt) { return this.GetInt(path, dflt); }
+    public long Get(string path, long dflt) { return this.GetLong(path, dflt); }
+    public double Get(string path, double dflt) { return this.GetDouble(path, dflt); }
+    public bool Get(string path, bool dflt) { return this.GetBool(path, dflt); }
+
     public string GetString(string path, string dflt) {
         if (path == null) { return dflt; }
         int dot = path.IndexOf(".");
@@ -558,6 +590,17 @@ public partial class JsonDoc {
         return this.PathInt(path, dflt);
     }
     public int GetInt(string path) { return this.GetInt(path, 0); }
+
+    public double GetDouble(string path, double dflt) {
+        if (path == null) { return dflt; }
+        int dot = path.IndexOf(".");
+        if (dot < 0 && path.IndexOf("[") < 0) {
+            int slot = this.Get(this.root, path);
+            return slot >= 0 ? this.DoubleAt(slot, dflt) : dflt;
+        }
+        return this.PathDouble(path, dflt);
+    }
+    public double GetDouble(string path) { return this.GetDouble(path, 0.0); }
 
     public bool GetBool(string path, bool dflt) {
         if (path == null) { return dflt; }

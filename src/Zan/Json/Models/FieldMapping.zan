@@ -24,7 +24,7 @@ public class FieldMapping {
                 while (attributes.MoveNextArgument()) {
                     string key = attributes.ArgumentName ?? "";
                     if (attributes.ArgumentKind == 'S' && (key == "" || key == "Name")) {
-                        field.Name = attributes.ArgumentValue;
+                        field.Name = attributes.ArgumentValue ?? "";
                     }
                     if (attributes.ArgumentKind == 'B' && attributes.ArgumentValue == "true") {
                         if (key == "Ignore") { field.Ignored = true; }
@@ -42,7 +42,7 @@ public class FieldMapping {
             } else if ((name == "JsonDefault" || name == "DefaultValue") && attributes.MoveNextArgument()) {
                 char kind = attributes.ArgumentKind;
                 if (kind == 'S' || kind == 'B' || kind == 'I' || kind == 'F') {
-                    field.DefaultValue = attributes.ArgumentValue;
+                    field.DefaultValue = attributes.ArgumentValue ?? "";
                 }
             }
         }

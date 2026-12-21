@@ -1,0 +1,14 @@
+namespace Zan.Json;
+
+// 预序列化合法 JSON 片段零拷贝值包装（用于嵌入 Json.Obj / Json.Arr / JsonWriter）。
+public struct JsonRaw {
+    public string Text;
+
+    public JsonRaw(string text) {
+        this.Text = text;
+    }
+
+    public static JsonRaw Of(string text) {
+        return new JsonRaw(text);
+    }
+}

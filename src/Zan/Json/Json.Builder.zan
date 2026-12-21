@@ -1,0 +1,310 @@
+using System;
+using System.Text;
+
+namespace Zan.Json;
+
+// Json.Builder.zan - 零 DOM 流式一跳构造器（Json.Obj / Json.Arr / Json.Raw）与统一便捷门面
+public partial class Json {
+    public static JsonRaw Raw(string rawJson) {
+        return new JsonRaw(rawJson);
+    }
+
+    public static JsonValue Parse(string json) {
+        return json == null ? JsonValue.NullVal : JsonValue.Parse(json);
+    }
+
+    public static JsonValue ParseLenient(string json) {
+        return json == null ? JsonValue.NullVal : JsonValue.ParseLenient(json);
+    }
+
+    public static JsonDoc Doc(string json) {
+        return JsonDoc.Parse(json ?? "null");
+    }
+
+    public static string Pretty(JsonValue val) {
+        return val == null ? "null" : val.PrettyToJson();
+    }
+
+    public static string Pretty<T>(T obj) {
+        string raw = Json.Serialize<T>(obj);
+        return JsonValue.Parse(raw).PrettyToJson();
+    }
+
+    public static bool TryDeserialize<T>(string json, out T result) {
+        result = default(T);
+        if (json == null || json.Length == 0) {
+            return false;
+        }
+        try {
+            result = Json.Deserialize<T>(json);
+            return true;
+        } catch (Exception) {
+            result = default(T);
+            return false;
+        }
+    }
+
+    internal static void WriteAnyAt<T>(StringBuilder sb, T val, int depth) {
+        TypeInfo ti = typeof(T);
+        string tn = ti.Name;
+        if (tn == "string") {
+            string s = (string)(object)val;
+            if (s == null) {
+                sb.Append("null");
+            } else {
+                sb.Append("\"");
+                Encoding.JsonEscapeTo(sb, s);
+                sb.Append("\"");
+            }
+            return;
+        }
+        if (tn == "int") {
+            sb.Append((int)(object)val);
+            return;
+        }
+        if (tn == "long") {
+            sb.Append((long)(object)val);
+            return;
+        }
+        if (tn == "bool") {
+            sb.Append(((bool)(object)val) ? "true" : "false");
+            return;
+        }
+        if (tn == "double") {
+            Json.WriteFiniteDouble(sb, (double)(object)val);
+            return;
+        }
+        if (tn == "float") {
+            Json.WriteFiniteDouble(sb, (double)((float)(object)val));
+            return;
+        }
+        if (tn == "short") {
+            sb.Append((int)((short)(object)val));
+            return;
+        }
+        if (tn == "byte") {
+            sb.Append((int)((byte)(object)val));
+            return;
+        }
+        if (ti.Kind == "enum") {
+            sb.Append((int)(object)val);
+            return;
+        }
+        if (tn == "uint" || tn == "ushort" || tn == "sbyte" || tn == "ulong") {
+            sb.Append(Convert.ToString(val));
+            return;
+        }
+        if (tn == "JsonRaw" || ti.FullName == "Zan.Json.JsonRaw") {
+            JsonRaw raw = (JsonRaw)(object)val;
+            if (raw.Text == null || raw.Text.Length == 0) {
+                sb.Append("null");
+            } else {
+                sb.Append(raw.Text);
+            }
+            return;
+        }
+        object boxed = (object)val;
+        if (boxed == null) {
+            sb.Append("null");
+            return;
+        }
+        Json.WriteTo(sb, ti, boxed, depth);
+    }
+
+    private static void WriteKv<T>(StringBuilder sb, bool comma, string key, T val) {
+        sb.Append(comma ? ",\"" : "\"");
+        if (key != null) {
+            Encoding.JsonEscapeTo(sb, key);
+        }
+        sb.Append("\":");
+        Json.WriteAnyAt<T>(sb, val, 1);
+    }
+
+    // ================= 零 DOM 单行对象构造族 Json.Obj(...) =================
+
+    public static string Obj() {
+        return "{}";
+    }
+
+    public static string Obj<T1>(string k1, T1 v1) {
+        StringBuilder sb = new StringBuilder(64);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    public static string Obj<T1, T2>(string k1, T1 v1, string k2, T2 v2) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        Json.WriteKv<T2>(sb, true, k2, v2);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    public static string Obj<T1, T2, T3>(string k1, T1 v1, string k2, T2 v2, string k3, T3 v3) {
+        StringBuilder sb = new StringBuilder(128);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        Json.WriteKv<T2>(sb, true, k2, v2);
+        Json.WriteKv<T3>(sb, true, k3, v3);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    public static string Obj<T1, T2, T3, T4>(string k1, T1 v1, string k2, T2 v2, string k3, T3 v3, string k4, T4 v4) {
+        StringBuilder sb = new StringBuilder(160);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        Json.WriteKv<T2>(sb, true, k2, v2);
+        Json.WriteKv<T3>(sb, true, k3, v3);
+        Json.WriteKv<T4>(sb, true, k4, v4);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    public static string Obj<T1, T2, T3, T4, T5>(
+        string k1, T1 v1, string k2, T2 v2, string k3, T3 v3, string k4, T4 v4, string k5, T5 v5) {
+        StringBuilder sb = new StringBuilder(192);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        Json.WriteKv<T2>(sb, true, k2, v2);
+        Json.WriteKv<T3>(sb, true, k3, v3);
+        Json.WriteKv<T4>(sb, true, k4, v4);
+        Json.WriteKv<T5>(sb, true, k5, v5);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    public static string Obj<T1, T2, T3, T4, T5, T6>(
+        string k1, T1 v1, string k2, T2 v2, string k3, T3 v3, string k4, T4 v4, string k5, T5 v5, string k6, T6 v6) {
+        StringBuilder sb = new StringBuilder(224);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        Json.WriteKv<T2>(sb, true, k2, v2);
+        Json.WriteKv<T3>(sb, true, k3, v3);
+        Json.WriteKv<T4>(sb, true, k4, v4);
+        Json.WriteKv<T5>(sb, true, k5, v5);
+        Json.WriteKv<T6>(sb, true, k6, v6);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    public static string Obj<T1, T2, T3, T4, T5, T6, T7>(
+        string k1, T1 v1, string k2, T2 v2, string k3, T3 v3, string k4, T4 v4,
+        string k5, T5 v5, string k6, T6 v6, string k7, T7 v7) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        Json.WriteKv<T2>(sb, true, k2, v2);
+        Json.WriteKv<T3>(sb, true, k3, v3);
+        Json.WriteKv<T4>(sb, true, k4, v4);
+        Json.WriteKv<T5>(sb, true, k5, v5);
+        Json.WriteKv<T6>(sb, true, k6, v6);
+        Json.WriteKv<T7>(sb, true, k7, v7);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    public static string Obj<T1, T2, T3, T4, T5, T6, T7, T8>(
+        string k1, T1 v1, string k2, T2 v2, string k3, T3 v3, string k4, T4 v4,
+        string k5, T5 v5, string k6, T6 v6, string k7, T7 v7, string k8, T8 v8) {
+        StringBuilder sb = new StringBuilder(288);
+        sb.Append("{");
+        Json.WriteKv<T1>(sb, false, k1, v1);
+        Json.WriteKv<T2>(sb, true, k2, v2);
+        Json.WriteKv<T3>(sb, true, k3, v3);
+        Json.WriteKv<T4>(sb, true, k4, v4);
+        Json.WriteKv<T5>(sb, true, k5, v5);
+        Json.WriteKv<T6>(sb, true, k6, v6);
+        Json.WriteKv<T7>(sb, true, k7, v7);
+        Json.WriteKv<T8>(sb, true, k8, v8);
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    // ================= 零 DOM 单行数组构造族 Json.Arr(...) =================
+
+    public static string Arr() {
+        return "[]";
+    }
+
+    public static string Arr<T1>(T1 v1) {
+        StringBuilder sb = new StringBuilder(32);
+        sb.Append("[");
+        Json.WriteAnyAt<T1>(sb, v1, 1);
+        sb.Append("]");
+        return sb.ToString();
+    }
+
+    public static string Arr<T1, T2>(T1 v1, T2 v2) {
+        StringBuilder sb = new StringBuilder(64);
+        sb.Append("[");
+        Json.WriteAnyAt<T1>(sb, v1, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T2>(sb, v2, 1);
+        sb.Append("]");
+        return sb.ToString();
+    }
+
+    public static string Arr<T1, T2, T3>(T1 v1, T2 v2, T3 v3) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.Append("[");
+        Json.WriteAnyAt<T1>(sb, v1, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T2>(sb, v2, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T3>(sb, v3, 1);
+        sb.Append("]");
+        return sb.ToString();
+    }
+
+    public static string Arr<T1, T2, T3, T4>(T1 v1, T2 v2, T3 v3, T4 v4) {
+        StringBuilder sb = new StringBuilder(128);
+        sb.Append("[");
+        Json.WriteAnyAt<T1>(sb, v1, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T2>(sb, v2, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T3>(sb, v3, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T4>(sb, v4, 1);
+        sb.Append("]");
+        return sb.ToString();
+    }
+
+    public static string Arr<T1, T2, T3, T4, T5>(T1 v1, T2 v2, T3 v3, T4 v4, T5 v5) {
+        StringBuilder sb = new StringBuilder(160);
+        sb.Append("[");
+        Json.WriteAnyAt<T1>(sb, v1, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T2>(sb, v2, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T3>(sb, v3, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T4>(sb, v4, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T5>(sb, v5, 1);
+        sb.Append("]");
+        return sb.ToString();
+    }
+
+    public static string Arr<T1, T2, T3, T4, T5, T6>(T1 v1, T2 v2, T3 v3, T4 v4, T5 v5, T6 v6) {
+        StringBuilder sb = new StringBuilder(192);
+        sb.Append("[");
+        Json.WriteAnyAt<T1>(sb, v1, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T2>(sb, v2, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T3>(sb, v3, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T4>(sb, v4, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T5>(sb, v5, 1);
+        sb.Append(",");
+        Json.WriteAnyAt<T6>(sb, v6, 1);
+        sb.Append("]");
+        return sb.ToString();
+    }
+}

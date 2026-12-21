@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+
+class OrderSummary {
+    public long id;
+    public string buyer;
+    public double amount;
+}
+
+class App {
+    static void AssertEq(string label, string actual, string expected) {
+        if (actual != expected) {
+            throw new Exception(label + " mismatch: actual=[" + actual + "], expected=[" + expected + "]");
+        }
+    }
+
+    public static void Run() {
+        // 1. 零 DOM 多态单行构造 Json.Obj / Json.Arr / Json.Raw
+        OrderSummary ord = new OrderSummary();
+        ord.id = 9007199254740995L;
+        ord.buyer = "李\"明";
+        ord.amount = 128.5;
+
+        List<string> tags = new List<string>();
+        tags.Add("vip");
+        tags.Add("flash");
+
+        string payload = Json.Obj(
+            "code", 0,
+            "ok", true,
+            "order", ord,
+            "tags", tags,
+            "extra", Json.Raw("{\"source\":\"live\"}"),
+            "empty", (string)null
+        );
+        App.AssertEq(
+            "Json.Obj",
+            payload,
+            "{\"code\":0,\"ok\":true,\"order\":{\"id\":9007199254740995,\"buyer\":\"李\\\"明\",\"amount\":128.5},\"tags\":[\"vip\",\"flash\"],\"extra\":{\"source\":\"live\"},\"empty\":null}"
+        );
+
+        string arrJson = Json.Arr(1, "two", true, Json.Raw("[3,4]"));
+        App.AssertEq("Json.Arr", arrJson, "[1,\"two\",true,[3,4]]");
+
+        // 2. JsonDoc 按默认值类型自动重载决议的零分配路径读取 Get(path, default)
+        JsonDoc doc = Json.Doc(payload);
+        if (doc.Get("code", -1) != 0) { throw new Exception("doc.Get int failed"); }
+        if (!doc.Get("ok", false)) { throw new Exception("doc.Get bool failed"); }
+        if (doc.Get("order.id", 0L) != 9007199254740995L) { throw new Exception("doc.Get long path failed"); }
+        if (doc.Get("order.buyer", "") != "李\"明") { throw new Exception("doc.Get string path failed"); }
+        if (doc.Get("order.amount", 0.0) != 128.5) { throw new Exception("doc.Get double path failed"); }
+        if (doc.Get("tags[1]", "") != "flash") { throw new Exception("doc.Get array index path failed"); }
+        if (doc.Get("extra.source", "") != "live") { throw new Exception("doc.Get nested raw path failed"); }
+        if (doc.Get("missing.deep[3].x", 77) != 77) { throw new Exception("doc.Get missing fallback failed"); }
+
+        // 3. JsonWriter 极简流式重载 Set / Obj / Arr / Val
+        JsonWriter w = new JsonWriter();
+        w.Obj()
+            .Set("total", 2)
+            .Arr("rows")
+                .Val(ord)
+                .Val(Json.Raw("{\"id\":2}"))
+            .EndArr()
+            .Obj("meta")
+                .Set("cached", false)
+                .Set("costMs", 1.25)
+            .EndObj()
+        .EndObj();
+        App.AssertEq(
+            "JsonWriter fluent",
+            w.ToJson(),
+            "{\"total\":2,\"rows\":[{\"id\":9007199254740995,\"buyer\":\"李\\\"明\",\"amount\":128.5},{\"id\":2}],\"meta\":{\"cached\":false,\"costMs\":1.25}}"
+        );
+
+        // 4. JsonValue 链式防重复键 Set 与 Get(keyOrPath, default)
+        JsonValue v = JsonValue.NewObject()
+            .Set("gen", 1)
+            .Set("gen", 2)
+            .Set("name", "alpha")
+            .Set("items", JsonValue.NewArray().Add(10).Add("b").Add(true));
+        if (v.Count() != 3 || v.Get("gen", 0) != 2) {
+            throw new Exception("JsonValue.Set duplicate key prevention failed");
+        }
+        JsonValue nested = Json.Parse(payload);
+        if (nested.Get("order.id", 0L) != 9007199254740995L || nested.Get("order.buyer", "") != "李\"明") {
+            throw new Exception("JsonValue.Get path overload failed");
+        }
+
+        // 5. 根标量 Serialize / Deserialize / TryDeserialize 完备性
+        App.AssertEq("root int", Json.Serialize(42), "42");
+        App.AssertEq("root str", Json.Serialize("a\"b"), "\"a\\\"b\"");
+        if (Json.Deserialize<int>("42") != 42 || Json.Deserialize<string>("\"a\\\"b\"") != "a\"b") {
+            throw new Exception("root scalar deserialize failed");
+        }
+        OrderSummary parsedOrd = null;
+        if (!Json.TryDeserialize<OrderSummary>("{\"id\":88,\"buyer\":\"ok\",\"amount\":9.5}", out parsedOrd)
+                || parsedOrd == null || parsedOrd.id != 88L) {
+            throw new Exception("TryDeserialize valid failed");
+        }
+        if (Json.TryDeserialize<OrderSummary>("{bad json", out parsedOrd)) {
+            throw new Exception("TryDeserialize invalid should return false");
+        }
+
+        Console.WriteLine("json_ergonomic_facade PASS");
+    }
+
+    public static int Main() {
+        try {
+            App.Run();
+            return 0;
+        } catch (Exception ex) {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+}

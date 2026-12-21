@@ -168,13 +168,13 @@ public class JsonWriter {
         return this;
     }
 
-    // Uses the same field mapping as Json.Serialize<T>, in this output buffer.
+    // Uses the same polymorphic fast-path as Json.Serialize<T>, in this output buffer.
     public JsonWriter WriteEntity<T>(T value) {
         int mark = this.sb.Length;
         int state = this.depth > 0 ? this.stack[this.depth - 1] : 0;
         this.PrepareValue();
         try {
-            Json.WriteTo(this.sb, typeof(T), (object)value, this.depth);
+            Json.WriteAnyAt<T>(this.sb, value, this.depth);
         } catch (Exception ex) {
             // Keep successful writes allocation-free. Restore the caller's buffer only on failure.
             if (this.depth > 0) { this.stack[this.depth - 1] = state; }
@@ -197,6 +197,46 @@ public class JsonWriter {
             this.sb.Append(rawJson);
         }
         return this;
+    }
+
+    public JsonWriter WriteRaw(JsonRaw raw) {
+        return this.WriteRaw(raw.Text);
+    }
+
+    // ================= 极简流式容器与重载写入口 (Obj / Arr / Set / Val / Write) =================
+
+    public JsonWriter Obj() { return this.WriteStartObject(); }
+    public JsonWriter Obj(string name) { this.WritePropertyName(name); return this.WriteStartObject(); }
+    public JsonWriter EndObj() { return this.WriteEndObject(); }
+    public JsonWriter Arr() { return this.WriteStartArray(); }
+    public JsonWriter Arr(string name) { this.WritePropertyName(name); return this.WriteStartArray(); }
+    public JsonWriter EndArr() { return this.WriteEndArray(); }
+
+    public JsonWriter Val(string val) { return this.WriteString(val); }
+    public JsonWriter Val(int val) { return this.WriteInt(val); }
+    public JsonWriter Val(long val) { return this.WriteLong(val); }
+    public JsonWriter Val(double val) { return this.WriteDouble(val); }
+    public JsonWriter Val(bool val) { return this.WriteBool(val); }
+    public JsonWriter Val(JsonRaw raw) { return this.WriteRaw(raw.Text); }
+    public JsonWriter Val<T>(T val) { return this.WriteEntity<T>(val); }
+
+    public JsonWriter Write(string val) { return this.WriteString(val); }
+    public JsonWriter Write(int val) { return this.WriteInt(val); }
+    public JsonWriter Write(long val) { return this.WriteLong(val); }
+    public JsonWriter Write(double val) { return this.WriteDouble(val); }
+    public JsonWriter Write(bool val) { return this.WriteBool(val); }
+    public JsonWriter Write(JsonRaw raw) { return this.WriteRaw(raw.Text); }
+    public JsonWriter Write<T>(T val) { return this.WriteEntity<T>(val); }
+
+    public JsonWriter Set(string name, string val) { return this.WriteProperty(name, val); }
+    public JsonWriter Set(string name, int val) { return this.WriteProperty(name, val); }
+    public JsonWriter Set(string name, long val) { return this.WriteProperty(name, val); }
+    public JsonWriter Set(string name, double val) { return this.WriteProperty(name, val); }
+    public JsonWriter Set(string name, bool val) { return this.WriteProperty(name, val); }
+    public JsonWriter Set(string name, JsonRaw raw) { return this.WriteRawProperty(name, raw.Text); }
+    public JsonWriter Set<T>(string name, T val) {
+        this.WritePropertyName(name);
+        return this.WriteEntity<T>(val);
     }
 
     // ================= 便捷属性写入族 (Name + Value 单行调用，融合直通消除中间状态机迁移) =================
@@ -271,6 +311,15 @@ public class JsonWriter {
         this.sb.Append(val ? "\":true" : "\":false");
         this.stack[this.depth - 1] = 4 | 1;
         return this;
+    }
+
+    public JsonWriter WriteProperty(string name, JsonRaw raw) {
+        return this.WriteRawProperty(name, raw.Text);
+    }
+
+    public JsonWriter WriteProperty<T>(string name, T val) {
+        this.WritePropertyName(name);
+        return this.WriteEntity<T>(val);
     }
 
     public JsonWriter WriteNullProperty(string name) {

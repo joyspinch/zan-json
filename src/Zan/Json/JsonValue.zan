@@ -613,14 +613,14 @@ public partial class JsonValue {
         return this.keyIndex.TryGetValue(key, out index) ? index : -1;
     }
 
-    // 若 `key` 已存在则替换其值，否则追加（对象）。
-    public void Set(string key, JsonValue v) {
+    // 若 `key` 已存在则替换其值，否则追加（对象，返回 this 支持链式调用）。
+    public JsonValue Set(string key, JsonValue v) {
         this.EnsureMutable();
         this.CheckCycle(v);
         int idx = 0;
         if (this.keyIndex != null && this.keyIndex.TryGetValue(key, out idx)) {
             vals[idx] = v;
-            return;
+            return this;
         }
         // 大对象先补建索引（与 Get 同口径，首键胜），否则下面的线性扫描
         // 让"循环 Set 建 N 键"退化成 O(n²)：TomlParser 逐表 Set 曾因此把
@@ -634,13 +634,13 @@ public partial class JsonValue {
                 keys.Add(key);
                 vals.Add(v);
             }
-            return;
+            return this;
         }
         for (int i = 0; i < keys.Count; i = i + 1) {
             if (keys[i] == key) {
                 vals[i] = v;
                 if (this.keyIndex != null) { this.keyIndex[key] = i; }
-                return;
+                return this;
             }
         }
         if (this.keyIndex != null) {
@@ -648,6 +648,7 @@ public partial class JsonValue {
         }
         keys.Add(key);
         vals.Add(v);
+        return this;
     }
 
     // 构建键哈希索引（键数量 > 8 时构建）。首键胜，与
@@ -774,6 +775,73 @@ public partial class JsonValue {
                 start = i + 1;
             }
         }
+    }
+
+    // ---- 静态重载去重更新与数组链式追加 (推荐：天然防重复键且支持链式调用) ----
+
+    public JsonValue Set(string key, string v) {
+        this.Set(key, v == null ? JsonValue.NewNull() : JsonValue.NewStr(v));
+        return this;
+    }
+
+    public JsonValue Set(string key, int v) {
+        this.Set(key, JsonValue.NewInt((long)v));
+        return this;
+    }
+
+    public JsonValue Set(string key, long v) {
+        this.Set(key, JsonValue.NewInt(v));
+        return this;
+    }
+
+    public JsonValue Set(string key, double v) {
+        this.Set(key, JsonValue.NewDouble(v));
+        return this;
+    }
+
+    public JsonValue Set(string key, bool v) {
+        this.Set(key, JsonValue.NewBool(v));
+        return this;
+    }
+
+    public JsonValue Set(string key, JsonRaw raw) {
+        this.Set(key, JsonValue.ParseOrStr(raw.Text));
+        return this;
+    }
+
+    public JsonValue Add(JsonValue v) {
+        this.Append(v);
+        return this;
+    }
+
+    public JsonValue Add(string v) {
+        this.Append(v == null ? JsonValue.NewNull() : JsonValue.NewStr(v));
+        return this;
+    }
+
+    public JsonValue Add(int v) {
+        this.Append(JsonValue.NewInt((long)v));
+        return this;
+    }
+
+    public JsonValue Add(long v) {
+        this.Append(JsonValue.NewInt(v));
+        return this;
+    }
+
+    public JsonValue Add(double v) {
+        this.Append(JsonValue.NewDouble(v));
+        return this;
+    }
+
+    public JsonValue Add(bool v) {
+        this.Append(JsonValue.NewBool(v));
+        return this;
+    }
+
+    public JsonValue Add(JsonRaw raw) {
+        this.Append(JsonValue.ParseOrStr(raw.Text));
+        return this;
     }
 
     // ---- 便利写入口 ----------------------------------------------------
