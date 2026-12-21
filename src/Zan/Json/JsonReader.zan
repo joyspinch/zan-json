@@ -486,7 +486,7 @@ public class JsonReader {
                     // \" \\ \/ \b \f \n \r \t \u 之外的转义在 JSON 里非法。
                     if (strict) { Fail(); return this.FinishEscapedString(sb); }
                     if (this.ptr != (nint)0) { sb.Append(new StringView(this.ptr + (nint)(pos + 1), 1)); }
-                    else { sb.Append(s.Substring(pos + 1, 1)); }
+                    else { sb.Append(s, pos + 1, 1); }
                 }
                 pos = pos + 2;
             } else {

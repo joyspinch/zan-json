@@ -1148,3 +1148,10 @@ public partial class JsonDoc {
     // 只读遍历、字段提取 (KindAt/Get/IntAt/StrAt)、点分路径 (Path/GetString/GetInt)
     // 与 JSON 序列化 (ToJson/WriteSlot) 见 JsonDoc.Accessors.zan
 }
+
+// JsonDoc.ForEachChild 的回调：接收每个子节点槽位（数组元素或对象成员值）。
+public delegate void JsonChildVisitor(int childSlot);
+
+public delegate void JsonDocScopeAction(JsonDoc doc);
+
+public delegate T JsonDocScopeFunc<T>(JsonDoc doc);
