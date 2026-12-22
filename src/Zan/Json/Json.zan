@@ -1009,15 +1009,35 @@ public partial class Json {
         }
     }
 
+    private static object CreateListFallback(string elemName, string elemKind) {
+        if (elemName == "string") { return (object)new List<string>(); }
+        if (elemName == "int") { return (object)new List<int>(); }
+        if (elemName == "long") { return (object)new List<long>(); }
+        if (elemName == "double") { return (object)new List<double>(); }
+        if (elemName == "float") { return (object)new List<float>(); }
+        if (elemName == "bool") { return (object)new List<bool>(); }
+        if (elemName == "short") { return (object)new List<short>(); }
+        if (elemName == "byte") { return (object)new List<byte>(); }
+        if (Json.IsJsonValueType(elemName)) { return (object)new List<JsonValue>(); }
+        if (elemKind == "class" || elemKind == "interface" || elemName == "object"
+                || Json.IsListType(elemName) || Json.IsDictType(elemName)) {
+            return (object)new List<object>();
+        }
+        return null;
+    }
+
     public static object DeserializeList(JsonDoc doc, int at, TypeInfo listTi) {
         if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 0) { return null; }
-        object list = listTi.CreateInstance();
-        if (list == null) { throw new Exception("Cannot create JSON list: " + listTi.Name); }
         TypeInfo elemTi = listTi;
         if (listTi.TypeArgCount > 0) { elemTi = listTi.GetTypeArg(0); }
+        string elemName = elemTi.Name;
+        string elemKind = elemTi.Kind;
+        object list = listTi.CreateInstance();
+        if (list == null) {
+            list = Json.CreateListFallback(elemName, elemKind);
+            if (list == null) { throw new Exception("Cannot create JSON list: " + listTi.Name); }
+        }
         if (at >= 0 && at < doc.slotCount) {
-            string elemName = elemTi.Name;
-            string elemKind = elemTi.Kind;
             JsonTypeMapping mapping = null;
             if (doc.KindAt(at) == 4) {
                 int count = doc.Count(at);
@@ -1076,6 +1096,22 @@ public partial class Json {
                         && !Json.IsJsonValueType(elemName) && !Json.IsListType(elemName) && !Json.IsDictType(elemName)) {
                     if (count > 0) {
                         mapping = JsonTypeMapping.Get(elemTi);
+                        List<object> objList = list as List<object>;
+                        if (objList != null) {
+                            objList.Reserve(count);
+                            for (int i = 0; i < count; i = i + 1) {
+                                int ck = doc.KindAt(child);
+                                if (ck == 0) {
+                                    objList.Add((object)null);
+                                } else if (ck == 5 || ck == 3) {
+                                    objList.Add(Json.BindObject(doc, child, elemTi, ref mapping));
+                                } else {
+                                    throw new Exception("JSON list item must be an object or null for: " + elemName);
+                                }
+                                child = doc.NextSibling(child);
+                            }
+                            return list;
+                        }
                         int addIdx = listTi.FindMethod("Add");
                         if (addIdx >= 0) {
                             for (int i = 0; i < count; i = i + 1) {
@@ -1153,35 +1189,65 @@ public partial class Json {
         Json.BindListItem(list, elemTi, elemTi.Name, elemTi.Kind, doc, at, ref mapping);
     }
 
+    private static bool AppendRefListItem(object list, object item) {
+        List<object> objList = list as List<object>;
+        if (objList != null) {
+            objList.Add(item);
+            return true;
+        }
+        return list.Invoke("Add", item);
+    }
+
     private static void BindListItem(object list, TypeInfo elemTi, string elemName, string elemKind, JsonDoc doc, int at, ref JsonTypeMapping mapping) {
         bool added = false;
         if (elemName == "int" || elemKind == "enum") {
-            added = list.Invoke("Add", doc.IntAt(at, 0));
+            List<int> il = list as List<int>;
+            if (il != null && elemKind != "enum") { il.Add(doc.IntAt(at, 0)); added = true; }
+            else { added = list.Invoke("Add", doc.IntAt(at, 0)); }
         } else if (elemName == "short") {
-            added = list.Invoke("Add", (short)doc.IntAt(at, 0));
+            List<short> sl = list as List<short>;
+            if (sl != null) { sl.Add((short)doc.IntAt(at, 0)); added = true; }
+            else { added = list.Invoke("Add", (short)doc.IntAt(at, 0)); }
         } else if (elemName == "byte") {
-            added = list.Invoke("Add", (byte)doc.IntAt(at, 0));
+            List<byte> bl = list as List<byte>;
+            if (bl != null) { bl.Add((byte)doc.IntAt(at, 0)); added = true; }
+            else { added = list.Invoke("Add", (byte)doc.IntAt(at, 0)); }
         } else if (elemName == "long") {
-            added = list.Invoke("Add", doc.LongAt(at, 0L));
+            List<long> ll = list as List<long>;
+            if (ll != null) { ll.Add(doc.LongAt(at, 0L)); added = true; }
+            else { added = list.Invoke("Add", doc.LongAt(at, 0L)); }
         } else if (elemName == "float") {
-            added = list.Invoke("Add", (float)doc.DoubleAt(at, 0.0));
+            List<float> fl = list as List<float>;
+            if (fl != null) { fl.Add((float)doc.DoubleAt(at, 0.0)); added = true; }
+            else { added = list.Invoke("Add", (float)doc.DoubleAt(at, 0.0)); }
         } else if (elemName == "double") {
-            added = list.Invoke("Add", doc.DoubleAt(at, 0.0));
+            List<double> dl = list as List<double>;
+            if (dl != null) { dl.Add(doc.DoubleAt(at, 0.0)); added = true; }
+            else { added = list.Invoke("Add", doc.DoubleAt(at, 0.0)); }
         } else if (elemName == "bool") {
-            added = list.Invoke("Add", doc.BoolAt(at, false));
+            List<bool> bbl = list as List<bool>;
+            if (bbl != null) { bbl.Add(doc.BoolAt(at, false)); added = true; }
+            else { added = list.Invoke("Add", doc.BoolAt(at, false)); }
         } else if (doc.KindAt(at) == 0) {
-            added = list.Invoke("Add", (object)null);
+            List<string> strNulls = list as List<string>;
+            if (strNulls != null) { strNulls.Add(null); added = true; }
+            else { added = Json.AppendRefListItem(list, (object)null); }
         } else if (elemName == "string") {
-            added = list.Invoke("Add", doc.StrAt(at, ""));
+            List<string> strl = list as List<string>;
+            if (strl != null) { strl.Add(doc.StrAt(at, "")); added = true; }
+            else { added = list.Invoke("Add", doc.StrAt(at, "")); }
         } else if (Json.IsJsonValueType(elemName)) {
-            added = list.Invoke("Add", (object)JsonValue.FromDoc(doc, at));
+            List<JsonValue> jvl = list as List<JsonValue>;
+            JsonValue jv = JsonValue.FromDoc(doc, at);
+            if (jvl != null) { jvl.Add(jv); added = true; }
+            else { added = Json.AppendRefListItem(list, (object)jv); }
         } else if (Json.IsListType(elemName)) {
-            added = list.Invoke("Add", Json.DeserializeList(doc, at, elemTi));
+            added = Json.AppendRefListItem(list, Json.DeserializeList(doc, at, elemTi));
         } else if (doc.KindAt(at) == 5 || (doc.KindAt(at) == 3 && Json.FirstNonWsChar(doc.StrOfSlot(at)) == 123)) {
             if (Json.IsDictType(elemName)) {
-                added = list.Invoke("Add", Json.DeserializeDict(doc, at, elemTi));
+                added = Json.AppendRefListItem(list, Json.DeserializeDict(doc, at, elemTi));
             } else {
-                added = list.Invoke("Add", Json.BindObject(doc, at, elemTi, ref mapping));
+                added = Json.AppendRefListItem(list, Json.BindObject(doc, at, elemTi, ref mapping));
             }
         } else {
             return;

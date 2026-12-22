@@ -47,6 +47,22 @@ public class PrecedenceDto {
     public int ExplicitSnakeId;
 }
 
+// 3-level nested DTO whose inner List<DeepOrderLineDto> is NEVER directly instantiated
+// via `new List<DeepOrderLineDto>()` or `Json.Deserialize<DeepOrderRootDto>` in user code.
+public class DeepOrderLineDto {
+    public string SkuCode;
+    public int Qty;
+}
+
+public class DeepOrderHeaderDto {
+    public string SoId;
+    public List<DeepOrderLineDto> Lines;
+}
+
+public class DeepOrderRootDto {
+    public List<DeepOrderHeaderDto> Orders;
+}
+
 public class Program {
     static int failures = 0;
 
@@ -109,6 +125,14 @@ public class Program {
         // 5. Primary JsonProperty collision protection: [JsonProperty("user_id")] owns "user_id", UserId only matches "UserId"/"userId"
         PrecedenceDto prec = Json.Bind<PrecedenceDto>("{\"user_id\":77,\"UserId\":88}");
         Check(prec != null && prec.ExplicitSnakeId == 77 && prec.UserId == 88, "explicit JsonProperty takes precedence over auto snake_case alias");
+
+        // 6. 3-level unmonomorphized List<DeepOrderLineDto> bound solely through generic <T>
+        JsonValue deepRootVal = JsonValue.Parse("{\"data\":{\"orders\":[{\"so_id\":\"SO-99\",\"lines\":[{\"sku_code\":\"SKU-DEEP\",\"qty\":\"4\"}]}]}}");
+        DeepOrderRootDto deepOrder = Program.GenericUnwrap<DeepOrderRootDto>(deepRootVal, "data");
+        Check(deepOrder != null && deepOrder.Orders != null && deepOrder.Orders.Count == 1
+            && deepOrder.Orders[0].SoId == "SO-99" && deepOrder.Orders[0].Lines != null
+            && deepOrder.Orders[0].Lines.Count == 1 && deepOrder.Orders[0].Lines[0].SkuCode == "SKU-DEEP"
+            && deepOrder.Orders[0].Lines[0].Qty == 4, "3-level unmonomorphized nested List<T> via generic unwrap");
 
         if (failures > 0) {
             throw new Exception("json_lenient_bind failed: " + Convert.ToString(failures));
