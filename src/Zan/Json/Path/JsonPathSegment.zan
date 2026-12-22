@@ -2,7 +2,7 @@ using Zan.Json;
 namespace Zan.Json.Path;
 
 // JSONPath 的一段。
-public class JsonPathSegment {
+internal class JsonPathSegment {
     // 段类型：1 子节点名、2 通配、3 下标、4 递归下降、5 过滤、6 切片。
     public const int Child = 1;
     public const int Wildcard = 2;
