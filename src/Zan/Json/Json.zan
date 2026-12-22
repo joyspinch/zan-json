@@ -71,8 +71,13 @@ public partial class Json {
         if (Json.IsDictType(fname)) {
             return (T)Json.DeserializeDict(doc, fv, fti);
         }
-        if (doc.KindAt(fv) == 5) {
+        int fk = doc.KindAt(fv);
+        if (fk == 5) {
             return (T)Json.DeserializeObject(doc, fv, fti);
+        }
+        if (fk == 3) {
+            object embedded = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
+            if (embedded != null) { return (T)embedded; }
         }
         return default(T);
     }
@@ -188,6 +193,124 @@ public partial class Json {
         } finally {
             sc.leased = false;
         }
+    }
+
+    private static int FirstNonWsChar(string s) {
+        if (s == null) { return -1; }
+        int n = s.Length;
+        for (int i = 0; i < n; i = i + 1) {
+            int c = s[i] & 255;
+            if (c != 32 && c != 9 && c != 10 && c != 13) { return c; }
+        }
+        return -1;
+    }
+
+    private static object TryDeserializeEmbeddedObject(JsonDoc doc, int fv, TypeInfo fti) {
+        if (doc == null || fv < 0 || fv >= doc.slotCount || doc.KindAt(fv) != 3) { return null; }
+        string raw = doc.StrOfSlot(fv);
+        if (Json.FirstNonWsChar(raw) != 123) { return null; }
+        JsonScratch sc = JsonDoc.RentScratch();
+        try {
+            JsonDoc sub = JsonDoc.BorrowParse(raw, sc, false, null);
+            try {
+                if (sub == null || sub.slotCount == 0 || sub.KindAt(sub.root) != 5) { return null; }
+                return Json.DeserializeObject(sub, sub.root, fti);
+            } finally {
+                JsonDoc.ReleaseBorrowed(sub);
+            }
+        } finally {
+            sc.leased = false;
+        }
+    }
+
+    private static object TryDeserializeEmbeddedDict(string raw, TypeInfo dictTi) {
+        JsonScratch sc = JsonDoc.RentScratch();
+        try {
+            JsonDoc sub = JsonDoc.BorrowParse(raw, sc, false, null);
+            try {
+                if (sub == null || sub.slotCount == 0 || sub.KindAt(sub.root) != 5) {
+                    throw new Exception("JSON root must be an object for Dict");
+                }
+                return Json.DeserializeDict(sub, sub.root, dictTi);
+            } finally {
+                JsonDoc.ReleaseBorrowed(sub);
+            }
+        } finally {
+            sc.leased = false;
+        }
+    }
+
+    // 零二次序列化宽容绑定原语：支持 snake_case/驼峰双向自动映射、字符串/数字容错转型及内嵌 JSON 字符串自动解包。
+    public static T Bind<T>(string json) {
+        if (json == null || Json.FirstNonWsChar(json) < 0) { return default(T); }
+        return Json.Deserialize<T>(json, null);
+    }
+
+    public static T Bind<T>(JsonDoc doc, int at) {
+        if (doc == null || at < 0 || at >= doc.slotCount || doc.KindAt(at) == 0) {
+            return default(T);
+        }
+        TypeInfo ti = typeof(T);
+        string tname = ti.Name;
+        if (tname == "JsonRaw" || ti.FullName == "Zan.Json.JsonRaw") {
+            return (T)(object)new JsonRaw(doc.ToJson(at));
+        }
+        if (tname == "string") { return (T)(object)doc.StrAt(at, ""); }
+        if (tname == "int" || ti.Kind == "enum") { return (T)(object)doc.IntAt(at, 0); }
+        if (tname == "short") { return (T)(object)(short)doc.IntAt(at, 0); }
+        if (tname == "byte") { return (T)(object)(byte)doc.IntAt(at, 0); }
+        if (tname == "uint") { return (T)(object)(uint)doc.LongAt(at, 0L); }
+        if (tname == "long") { return (T)(object)doc.LongAt(at, 0L); }
+        if (tname == "ulong") { return (T)(object)(ulong)doc.LongAt(at, 0L); }
+        if (tname == "double") { return (T)(object)doc.DoubleAt(at, 0.0); }
+        if (tname == "float") { return (T)(object)(float)doc.DoubleAt(at, 0.0); }
+        if (tname == "bool") { return (T)(object)doc.BoolAt(at, false); }
+        JsonTypeMapping mapping = JsonTypeMapping.Get(ti);
+        JsonMemberKind rk = mapping.RootKind;
+        if (rk == JsonMemberKind.Value) {
+            return (T)(object)JsonValue.FromDoc(doc, at);
+        }
+        if (rk == JsonMemberKind.List) {
+            return (T)Json.DeserializeList(doc, at, ti);
+        }
+        if (rk == JsonMemberKind.Dictionary) {
+            return (T)Json.DeserializeDict(doc, at, ti);
+        }
+        JsonTypeMapping m = mapping;
+        return (T)Json.BindObject(doc, at, ti, ref m);
+    }
+
+    public static T Bind<T>(JsonDoc doc, string path, T fallback) {
+        if (doc == null) { return fallback; }
+        int slot = (path == null || path.Length == 0) ? doc.root : doc.Path(doc.root, path);
+        if (slot < 0 || slot >= doc.slotCount || doc.KindAt(slot) == 0) { return fallback; }
+        return Json.Bind<T>(doc, slot);
+    }
+
+    public static T Bind<T>(JsonValue val) {
+        if (val == null || val.IsNull()) { return default(T); }
+        if (val.tapeDoc != null) {
+            return Json.Bind<T>(val.tapeDoc, val.tapeSlot);
+        }
+        TypeInfo ti = typeof(T);
+        string tname = ti.Name;
+        if (Json.IsJsonValueType(tname) || Json.IsJsonValueType(ti.FullName)) {
+            return (T)(object)val;
+        }
+        if (tname == "string") { return (T)(object)val.AsString(""); }
+        if (tname == "int" || ti.Kind == "enum") { return (T)(object)val.AsInt(0); }
+        if (tname == "short") { return (T)(object)(short)val.AsInt(0); }
+        if (tname == "byte") { return (T)(object)(byte)val.AsInt(0); }
+        if (tname == "uint") { return (T)(object)(uint)val.AsLong(0L); }
+        if (tname == "long") { return (T)(object)val.AsLong(0L); }
+        if (tname == "ulong") { return (T)(object)(ulong)val.AsLong(0L); }
+        if (tname == "double") { return (T)(object)val.AsDouble(0.0); }
+        if (tname == "float") { return (T)(object)(float)val.AsDouble(0.0); }
+        if (tname == "bool") { return (T)(object)val.AsBool(false); }
+        if (val.IsString()) {
+            return Json.Bind<T>(val.AsString(""));
+        }
+        return Json.Bind<T>(val.ToJson());
     }
 
     const int MaxSerializeDepth = 512;
@@ -594,6 +717,11 @@ public partial class Json {
     }
 
     private static object BindObject(JsonDoc doc, int at, TypeInfo ti, ref JsonTypeMapping mapping) {
+        if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 3) {
+            object embedded = Json.TryDeserializeEmbeddedObject(doc, at, ti);
+            if (embedded != null) { return embedded; }
+            if (Json.FirstNonWsChar(doc.StrOfSlot(at)) < 0) { return null; }
+        }
         if (at < 0 || at >= doc.slotCount || doc.KindAt(at) != 5) {
             throw new Exception("JSON root must be an object");
         }
@@ -612,6 +740,12 @@ public partial class Json {
                 pCur = doc.NextProperty(pCur);
             } else {
                 fv = doc.Get(at, field.JsonName);
+                if (fv < 0 && field.AltName.Length > 0) {
+                    fv = doc.Get(at, field.AltName);
+                }
+                if (fv < 0 && field.AltName2.Length > 0) {
+                    fv = doc.Get(at, field.AltName2);
+                }
             }
             if (fv < 0) {
                 if (field.Required) {
@@ -672,12 +806,18 @@ public partial class Json {
             object list = Json.DeserializeList(doc, fv, fti);
             obj.SetFieldObjectAt(fidx, list);
         } else if (kind == JsonMemberKind.Dictionary) {
-            object dict = Json.DeserializeDict(doc, fv, fti);
-            obj.SetFieldObjectAt(fidx, dict);
+            if (doc.KindAt(fv) == 5 || (doc.KindAt(fv) == 3 && Json.FirstNonWsChar(doc.StrOfSlot(fv)) == 123)) {
+                object dict = Json.DeserializeDict(doc, fv, fti);
+                obj.SetFieldObjectAt(fidx, dict);
+            }
         } else {
-            if (doc.KindAt(fv) == 5) {
+            int fk = doc.KindAt(fv);
+            if (fk == 5) {
                 object child = Json.DeserializeObject(doc, fv, fti);
                 obj.SetFieldObjectAt(fidx, child);
+            } else if (fk == 3) {
+                object child = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
+                if (child != null) { obj.SetFieldObjectAt(fidx, child); }
             }
         }
     }
@@ -721,17 +861,29 @@ public partial class Json {
             object list = Json.DeserializeList(doc, fv, fti);
             obj.SetFieldObject(fname, list);
         } else if (kind == JsonMemberKind.Dictionary) {
-            object dict = Json.DeserializeDict(doc, fv, fti);
-            obj.SetFieldObject(fname, dict);
+            if (doc.KindAt(fv) == 5 || (doc.KindAt(fv) == 3 && Json.FirstNonWsChar(doc.StrOfSlot(fv)) == 123)) {
+                object dict = Json.DeserializeDict(doc, fv, fti);
+                obj.SetFieldObject(fname, dict);
+            }
         } else {
-            if (doc.KindAt(fv) == 5) {
+            int fk = doc.KindAt(fv);
+            if (fk == 5) {
                 object child = Json.DeserializeObject(doc, fv, fti);
                 obj.SetFieldObject(fname, child);
+            } else if (fk == 3) {
+                object child = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
+                if (child != null) { obj.SetFieldObject(fname, child); }
             }
         }
     }
 
     public static object DeserializeDict(JsonDoc doc, int at, TypeInfo dictTi) {
+        if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 3) {
+            string raw = doc.StrOfSlot(at);
+            int c0 = Json.FirstNonWsChar(raw);
+            if (c0 < 0) { return null; }
+            if (c0 == 123) { return Json.TryDeserializeEmbeddedDict(raw, dictTi); }
+        }
         if (at < 0 || at >= doc.slotCount || doc.KindAt(at) != 5) {
             throw new Exception("JSON root must be an object for Dict");
         }
@@ -930,7 +1082,7 @@ public partial class Json {
                                 int ck = doc.KindAt(child);
                                 if (ck == 0) {
                                     if (!list.InvokeAt(addIdx, (object)null)) { throw new Exception("Cannot append JSON list item: " + elemName); }
-                                } else if (ck == 5) {
+                                } else if (ck == 5 || ck == 3) {
                                     if (!list.InvokeAt(addIdx, Json.BindObject(doc, child, elemTi, ref mapping))) { throw new Exception("Cannot append JSON list item: " + elemName); }
                                 } else {
                                     throw new Exception("JSON list item must be an object or null for: " + elemName);
@@ -942,7 +1094,7 @@ public partial class Json {
                                 int ck = doc.KindAt(child);
                                 if (ck == 0) {
                                     if (!list.Invoke("Add", (object)null)) { throw new Exception("Cannot append JSON list item: " + elemName); }
-                                } else if (ck == 5) {
+                                } else if (ck == 5 || ck == 3) {
                                     if (!list.Invoke("Add", Json.BindObject(doc, child, elemTi, ref mapping))) { throw new Exception("Cannot append JSON list item: " + elemName); }
                                 } else {
                                     throw new Exception("JSON list item must be an object or null for: " + elemName);
@@ -956,6 +1108,37 @@ public partial class Json {
                 for (int i = 0; i < count; i = i + 1) {
                     Json.BindListItem(list, elemTi, elemName, elemKind, doc, child, ref mapping);
                     child = doc.NextSibling(child);
+                }
+            } else if (doc.KindAt(at) == 3) {
+                string raw = doc.StrOfSlot(at);
+                int c0 = Json.FirstNonWsChar(raw);
+                if (c0 == 91) {
+                    JsonScratch sc = JsonDoc.RentScratch();
+                    try {
+                        JsonDoc sub = null;
+                        bool parsedArr = false;
+                        try {
+                            sub = JsonDoc.BorrowParse(raw, sc, false, null);
+                            parsedArr = sub != null && sub.slotCount > 0 && sub.KindAt(sub.root) == 4;
+                        } catch (JsonException) {
+                            if (elemName != "string") { throw; }
+                        }
+                        try {
+                            if (parsedArr) {
+                                return Json.DeserializeList(sub, sub.root, listTi);
+                            }
+                        } finally {
+                            if (sub != null) { JsonDoc.ReleaseBorrowed(sub); }
+                        }
+                    } finally {
+                        sc.leased = false;
+                    }
+                }
+                if (c0 < 0 && elemName != "string") {
+                    return list;
+                }
+                if (!Json.IsListType(elemName)) {
+                    Json.BindListItem(list, elemTi, elemName, elemKind, doc, at, ref mapping);
                 }
             } else if (!Json.IsListType(elemName)) {
                 // Preserve the existing lenient scalar/object-to-single-item behavior.
@@ -994,7 +1177,7 @@ public partial class Json {
             added = list.Invoke("Add", (object)JsonValue.FromDoc(doc, at));
         } else if (Json.IsListType(elemName)) {
             added = list.Invoke("Add", Json.DeserializeList(doc, at, elemTi));
-        } else if (doc.KindAt(at) == 5) {
+        } else if (doc.KindAt(at) == 5 || (doc.KindAt(at) == 3 && Json.FirstNonWsChar(doc.StrOfSlot(at)) == 123)) {
             if (Json.IsDictType(elemName)) {
                 added = list.Invoke("Add", Json.DeserializeDict(doc, at, elemTi));
             } else {

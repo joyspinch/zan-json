@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+
+public class SkuDetailDto {
+    public long AuctionSkuId;
+    public long CostPriceFen;
+    public string OuterId;
+    public bool IsActive;
+    public double DiscountRate;
+}
+
+public class ProductEnvelopeDto {
+    public long TopProductId;
+    public string ProductTitle;
+    public SkuDetailDto PrimarySku;
+    public List<SkuDetailDto> SkuList;
+    public Dict<string, long> WarehouseStock;
+    [JsonProperty("custom_wire_key")]
+    public string CustomField;
+}
+
+public class SnakeFieldDto {
+    public long page_size;
+    public long page_index;
+    public bool has_next;
+    public List<string> item_codes;
+}
+
+public class WidePlatformDto {
+    public long FieldOne;
+    public long FieldTwo;
+    public long FieldThree;
+    public long FieldFour;
+    public long FieldFive;
+    public long FieldSix;
+    public long FieldSeven;
+    public long FieldEight;
+    public long FieldNine;
+    public string FieldTen;
+    public bool IsVerified;
+}
+
+public class PrecedenceDto {
+    public int UserId;
+    [JsonProperty("user_id")]
+    public int ExplicitSnakeId;
+}
+
+public class Program {
+    static int failures = 0;
+
+    static void Check(bool cond, string label) {
+        if (!cond) {
+            Console.WriteLine("FAIL: " + label);
+            failures = failures + 1;
+        }
+    }
+
+    static T GenericUnwrap<T>(JsonValue root, string key) {
+        if (root == null || !root.IsObject()) { return default(T); }
+        return Json.Bind<T>(root.Get(key));
+    }
+
+    static void Main() {
+        // 1. PascalCase DTO <-> snake_case JSON + string-coerced 64-bit integers & bools + string-wrapped nested JSON object/list/dict
+        string wire = "{"
+            + "\"data\":{"
+            + "\"top_product_id\":\"9007199254740993\","
+            + "\"product_title\":12345,"
+            + "\"primary_sku\":\"{\\\"auction_sku_id\\\":\\\"88001\\\",\\\"cost_price_fen\\\":1990,\\\"outer_id\\\":\\\"SKU-01\\\",\\\"is_active\\\":\\\"1\\\",\\\"discount_rate\\\":\\\"0.85\\\"}\","
+            + "\"sku_list\":\"[{\\\"auction_sku_id\\\":88002,\\\"cost_price_fen\\\":\\\"2990\\\",\\\"outer_id\\\":\\\"SKU-02\\\",\\\"is_active\\\":\\\"TRUE\\\",\\\"discount_rate\\\":0.9}]\","
+            + "\"warehouse_stock\":\"{\\\"HZ\\\":\\\"500\\\",\\\"SH\\\":300}\","
+            + "\"custom_wire_key\":\"hit-explicit\""
+            + "}"
+            + "}";
+
+        JsonValue parsed = JsonValue.Parse(wire);
+        ProductEnvelopeDto prod = Program.GenericUnwrap<ProductEnvelopeDto>(parsed, "data");
+        Check(prod != null, "prod non-null");
+        Check(prod.TopProductId == 9007199254740993L, "64-bit string coercion exact");
+        Check(prod.ProductTitle == "12345", "number to string coercion");
+        Check(prod.CustomField == "hit-explicit", "explicit JsonProperty preserved");
+        Check(prod.PrimarySku != null && prod.PrimarySku.AuctionSkuId == 88001L && prod.PrimarySku.IsActive && prod.PrimarySku.OuterId == "SKU-01", "string-wrapped nested object unwrapped");
+        Check(prod.SkuList != null && prod.SkuList.Count == 1 && prod.SkuList[0].AuctionSkuId == 88002L && prod.SkuList[0].CostPriceFen == 2990L && prod.SkuList[0].IsActive, "string-wrapped nested list unwrapped");
+        Check(prod.WarehouseStock != null && prod.WarehouseStock["HZ"] == 500L && prod.WarehouseStock["SH"] == 300L, "string-wrapped dict unwrapped");
+
+        // 2. Direct Json.Bind<ConcreteDto>(string) & Json.Bind<T>(JsonDoc, path, fallback)
+        ProductEnvelopeDto directBind = Json.Bind<ProductEnvelopeDto>(parsed.Get("data").ToJson());
+        Check(directBind != null && directBind.TopProductId == 9007199254740993L && directBind.PrimarySku.CostPriceFen == 1990L, "Json.Bind<Concrete>(string)");
+
+        JsonDoc doc = JsonDoc.Parse(wire);
+        SkuDetailDto pathSku = Json.Bind<SkuDetailDto>(doc, "data.primary_sku", null);
+        Check(pathSku != null && pathSku.AuctionSkuId == 88001L, "Json.Bind(JsonDoc, path) unwraps string-encoded object");
+
+        // 3. snake_case DTO fields <-> camelCase / PascalCase JSON keys (JsonDirectReader fast path)
+        SnakeFieldDto snake = Json.Bind<SnakeFieldDto>("{\"pageSize\":50,\"PageIndex\":3,\"hasNext\":true,\"itemCodes\":[\"A1\",\"B2\"]}");
+        Check(snake != null && snake.page_size == 50L && snake.page_index == 3L && snake.has_next && snake.item_codes.Count == 2 && snake.item_codes[1] == "B2", "snake_case DTO matches camelCase/PascalCase JSON");
+
+        // 4. Wide object (>8 fields) indexed bucket + alias bucket lookup (both DirectReader & Tape)
+        string wideDirect = "{\"field_one\":1,\"field_two\":2,\"field_three\":3,\"field_four\":4,\"field_five\":5,\"field_six\":6,\"field_seven\":7,\"field_eight\":8,\"field_nine\":9,\"field_ten\":\"ok\",\"is_verified\":true}";
+        WidePlatformDto wide1 = Json.Bind<WidePlatformDto>(wideDirect);
+        Check(wide1 != null && wide1.FieldOne == 1L && wide1.FieldNine == 9L && wide1.FieldTen == "ok" && wide1.IsVerified, "wide direct snake_case");
+
+        string wideCoerced = "{\"field_one\":\"11\",\"field_two\":2,\"field_three\":3,\"field_four\":4,\"field_five\":5,\"field_six\":6,\"field_seven\":7,\"field_eight\":8,\"field_nine\":\"99\",\"field_ten\":\"tape\",\"is_verified\":\"true\",\"extra_obj\":{\"a\":1}}";
+        WidePlatformDto wide2 = Json.Bind<WidePlatformDto>(wideCoerced);
+        Check(wide2 != null && wide2.FieldOne == 11L && wide2.FieldNine == 99L && wide2.FieldTen == "tape" && wide2.IsVerified, "wide tape snake_case + coercion");
+
+        // 5. Primary JsonProperty collision protection: [JsonProperty("user_id")] owns "user_id", UserId only matches "UserId"/"userId"
+        PrecedenceDto prec = Json.Bind<PrecedenceDto>("{\"user_id\":77,\"UserId\":88}");
+        Check(prec != null && prec.ExplicitSnakeId == 77 && prec.UserId == 88, "explicit JsonProperty takes precedence over auto snake_case alias");
+
+        if (failures > 0) {
+            throw new Exception("json_lenient_bind failed: " + Convert.ToString(failures));
+        }
+        Console.WriteLine("PASS json_lenient_bind");
+    }
+}

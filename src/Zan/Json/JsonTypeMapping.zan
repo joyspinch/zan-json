@@ -13,10 +13,15 @@ internal class JsonTypeMapping {
     internal JsonMemberKind RootKind;
     internal bool HasRequired;
     internal bool HasDefaults;
+    internal bool HasAliases;
     internal bool CanDirectScan;
     internal long AllFieldsMask;
     private int[] buckets;
     private int[] next;
+    private int[] altBuckets;
+    private int[] altNext;
+    private int[] altFieldIdx;
+    private string[] altNames;
 
     internal static JsonTypeMapping Get(TypeInfo type) {
         // A TypeInfo points to the type's static reflection metadata. Its name can
@@ -64,13 +69,18 @@ internal class JsonTypeMapping {
         fields.Reserve(count);
         bool hasReq = false;
         bool hasDef = false;
+        HashSet<string> primaryNames = new HashSet<string>();
         for (int i = 0; i < count; i++) {
             FieldMapping mapping = FieldMapping.Read(type, i);
             if (mapping.Ignored) { continue; }
             JsonMemberMapping field = new JsonMemberMapping();
             field.FieldIndex = i;
             field.FieldName = type.GetFieldName(i);
+            field.HasExplicitName = mapping.ExplicitName;
             field.JsonName = mapping.Name.Length == 0 ? field.FieldName : mapping.Name;
+            field.AltName = "";
+            field.AltName2 = "";
+            primaryNames.Add(field.JsonName);
             StringBuilder keySb = new StringBuilder(field.JsonName.Length + 4);
             keySb.Append("\"");
             Encoding.JsonEscapeTo(keySb, field.JsonName);
@@ -84,8 +94,22 @@ internal class JsonTypeMapping {
             field.Kind = JsonMemberMapping.Classify(type.GetFieldType(i), field.Type);
             fields.Add(field);
         }
-        result.Fields = fields;
         int n = fields.Count;
+        bool anyAlias = false;
+        for (int i = 0; i < n; i++) {
+            JsonMemberMapping f = fields[i];
+            if (f.HasExplicitName) { continue; }
+            string fn = f.FieldName;
+            string snake = JsonTypeMapping.ToSnakeCase(fn);
+            string camel = JsonTypeMapping.ToCamelCase(fn);
+            string pascal = JsonTypeMapping.ToPascalCase(fn);
+            JsonTypeMapping.AssignAlias(f, snake, primaryNames);
+            JsonTypeMapping.AssignAlias(f, camel, primaryNames);
+            JsonTypeMapping.AssignAlias(f, pascal, primaryNames);
+            if (f.AltName.Length > 0) { anyAlias = true; }
+        }
+        result.HasAliases = anyAlias;
+        result.Fields = fields;
         JsonMemberMapping[] arr = new JsonMemberMapping[n];
         for (int i = 0; i < n; i++) { arr[i] = fields[i]; }
         result.FieldArray = arr;
@@ -101,6 +125,107 @@ internal class JsonTypeMapping {
         }
         if (n > 8) { result.IndexFields(); }
         return result;
+    }
+
+    private static void AssignAlias(JsonMemberMapping f, string candidate, HashSet<string> primaryNames) {
+        if (candidate == null || candidate.Length == 0 || candidate == f.JsonName) { return; }
+        if (primaryNames.Contains(candidate)) { return; }
+        if (f.AltName.Length == 0) {
+            f.AltName = candidate;
+        } else if (f.AltName != candidate && f.AltName2.Length == 0) {
+            f.AltName2 = candidate;
+        }
+    }
+
+    internal static string ToSnakeCase(string s) {
+        if (s == null || s.Length == 0) { return ""; }
+        int n = s.Length;
+        bool hasUpper = false;
+        for (int i = 0; i < n; i++) {
+            int c = s[i] & 255;
+            if (c >= 65 && c <= 90) { hasUpper = true; break; }
+        }
+        if (!hasUpper) { return s; }
+        byte[] buf = new byte[n * 2];
+        int p = 0;
+        for (int i = 0; i < n; i++) {
+            int c = s[i] & 255;
+            if (c >= 65 && c <= 90) {
+                if (i > 0) {
+                    int prev = s[i - 1] & 255;
+                    if (prev != 95) {
+                        bool prevLowerOrDigit = (prev >= 97 && prev <= 122) || (prev >= 48 && prev <= 57);
+                        bool nextLower = (prev >= 65 && prev <= 90) && (i + 1 < n) && ((s[i + 1] & 255) >= 97 && (s[i + 1] & 255) <= 122);
+                        if (prevLowerOrDigit || nextLower) {
+                            buf[p] = (byte)95;
+                            p = p + 1;
+                        }
+                    }
+                }
+                buf[p] = (byte)(c + 32);
+                p = p + 1;
+            } else {
+                buf[p] = (byte)c;
+                p = p + 1;
+            }
+        }
+        return buf.ToStr(0, p);
+    }
+
+    internal static string ToCamelCase(string s) {
+        return JsonTypeMapping.FromUnderscoreOrFlipFirst(s, false);
+    }
+
+    internal static string ToPascalCase(string s) {
+        return JsonTypeMapping.FromUnderscoreOrFlipFirst(s, true);
+    }
+
+    private static string FromUnderscoreOrFlipFirst(string s, bool upperFirst) {
+        if (s == null || s.Length == 0) { return ""; }
+        int n = s.Length;
+        bool hasUnderscore = false;
+        for (int i = 0; i < n; i++) {
+            if ((s[i] & 255) == 95) { hasUnderscore = true; break; }
+        }
+        if (!hasUnderscore) {
+            int c0 = s[0] & 255;
+            int flipped = c0;
+            if (upperFirst && c0 >= 97 && c0 <= 122) { flipped = c0 - 32; }
+            else if (!upperFirst && c0 >= 65 && c0 <= 90) { flipped = c0 + 32; }
+            if (flipped == c0) { return s; }
+            byte[] one = new byte[n];
+            one[0] = (byte)flipped;
+            if (n > 1) { Buffer.CopyString(s, 1, one, 1, n - 1); }
+            return one.ToStr(0, n);
+        }
+        byte[] buf = new byte[n];
+        int p = 0;
+        bool capNext = upperFirst;
+        bool emittedAny = false;
+        for (int i = 0; i < n; i++) {
+            int c = s[i] & 255;
+            if (c == 95) {
+                if (emittedAny) { capNext = true; }
+                continue;
+            }
+            if (!emittedAny) {
+                emittedAny = true;
+                if (upperFirst && c >= 97 && c <= 122) { buf[p] = (byte)(c - 32); }
+                else if (!upperFirst && c >= 65 && c <= 90) { buf[p] = (byte)(c + 32); }
+                else { buf[p] = (byte)c; }
+                p = p + 1;
+                capNext = false;
+            } else if (capNext) {
+                if (c >= 97 && c <= 122) { buf[p] = (byte)(c - 32); }
+                else { buf[p] = (byte)c; }
+                p = p + 1;
+                capNext = false;
+            } else {
+                buf[p] = (byte)c;
+                p = p + 1;
+            }
+        }
+        return p == 0 ? "" : buf.ToStr(0, p);
     }
 
     private static int Bucket(StringView key, int count) {
@@ -133,12 +258,35 @@ internal class JsonTypeMapping {
                     return i;
                 }
             }
+            if (this.altBuckets != null) {
+                int ab = JsonTypeMapping.BucketRaw(json, keyStart, keyLen, this.altBuckets.Length);
+                for (int entry = this.altBuckets[ab]; entry != 0; entry = this.altNext[entry - 1]) {
+                    int ai = entry - 1;
+                    int fi = this.altFieldIdx[ai];
+                    string aname = this.altNames[ai];
+                    if (aname.Length == keyLen && (keyLen == 0 || Buffer.SequenceEqual(json, keyStart, aname, 0, keyLen))) {
+                        return fi;
+                    }
+                }
+            }
             return -1;
         }
         for (int i = 0; i < n; i++) {
             string name = arr[i].JsonName;
             if (name.Length == keyLen && (keyLen == 0 || Buffer.SequenceEqual(json, keyStart, name, 0, keyLen))) {
                 return i;
+            }
+        }
+        if (this.HasAliases) {
+            for (int i = 0; i < n; i++) {
+                string a1 = arr[i].AltName;
+                if (a1.Length == keyLen && keyLen > 0 && Buffer.SequenceEqual(json, keyStart, a1, 0, keyLen)) {
+                    return i;
+                }
+                string a2 = arr[i].AltName2;
+                if (a2.Length == keyLen && keyLen > 0 && Buffer.SequenceEqual(json, keyStart, a2, 0, keyLen)) {
+                    return i;
+                }
             }
         }
         return -1;
@@ -148,24 +296,80 @@ internal class JsonTypeMapping {
         int count = this.Fields.Count;
         this.buckets = new int[count * 2];
         this.next = new int[count];
+        int aliasCount = 0;
         for (int i = 0; i < count; i++) {
-            int bucket = JsonTypeMapping.Bucket(StringView.FromString(this.Fields[i].JsonName), this.buckets.Length);
+            JsonMemberMapping f = this.Fields[i];
+            int bucket = JsonTypeMapping.Bucket(StringView.FromString(f.JsonName), this.buckets.Length);
             this.next[i] = this.buckets[bucket];
             this.buckets[bucket] = i + 1;
+            if (f.AltName.Length > 0) { aliasCount = aliasCount + 1; }
+            if (f.AltName2.Length > 0) { aliasCount = aliasCount + 1; }
+        }
+        if (aliasCount > 0) {
+            this.altBuckets = new int[aliasCount * 2];
+            this.altNext = new int[aliasCount];
+            this.altFieldIdx = new int[aliasCount];
+            this.altNames = new string[aliasCount];
+            int ai = 0;
+            for (int i = 0; i < count; i++) {
+                JsonMemberMapping f = this.Fields[i];
+                if (f.AltName.Length > 0) {
+                    int b1 = JsonTypeMapping.Bucket(StringView.FromString(f.AltName), this.altBuckets.Length);
+                    this.altFieldIdx[ai] = i;
+                    this.altNames[ai] = f.AltName;
+                    this.altNext[ai] = this.altBuckets[b1];
+                    this.altBuckets[b1] = ai + 1;
+                    ai = ai + 1;
+                }
+                if (f.AltName2.Length > 0) {
+                    int b2 = JsonTypeMapping.Bucket(StringView.FromString(f.AltName2), this.altBuckets.Length);
+                    this.altFieldIdx[ai] = i;
+                    this.altNames[ai] = f.AltName2;
+                    this.altNext[ai] = this.altBuckets[b2];
+                    this.altBuckets[b2] = ai + 1;
+                    ai = ai + 1;
+                }
+            }
         }
     }
 
     internal int[] MatchProperties(JsonDoc doc, int at) {
         if (this.buckets == null || doc.Count(at) <= 8) { return null; }
-        int[] matches = new int[this.Fields.Count];
+        int n = this.Fields.Count;
+        int[] matches = new int[n];
+        bool sawAlias = false;
         for (int p = doc.FirstProperty(at); p >= 0; p = doc.NextProperty(p)) {
             StringView key = doc.PropertyNameView(p);
             int bucket = JsonTypeMapping.Bucket(key, this.buckets.Length);
+            bool hitPrimary = false;
             for (int entry = this.buckets[bucket]; entry != 0; entry = this.next[entry - 1]) {
                 int i = entry - 1;
-                if (matches[i] == 0 && key.Equals(this.Fields[i].JsonName)) {
-                    matches[i] = doc.PropertyValue(p) + 1;
+                if (key.Equals(this.Fields[i].JsonName)) {
+                    if (matches[i] <= 0) {
+                        matches[i] = doc.PropertyValue(p) + 1;
+                    }
+                    hitPrimary = true;
+                    break;
                 }
+            }
+            if (!hitPrimary && this.altBuckets != null) {
+                int ab = JsonTypeMapping.Bucket(key, this.altBuckets.Length);
+                for (int entry = this.altBuckets[ab]; entry != 0; entry = this.altNext[entry - 1]) {
+                    int ai = entry - 1;
+                    if (key.Equals(this.altNames[ai])) {
+                        int fi = this.altFieldIdx[ai];
+                        if (matches[fi] == 0) {
+                            matches[fi] = -(doc.PropertyValue(p) + 1);
+                            sawAlias = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if (sawAlias) {
+            for (int i = 0; i < n; i++) {
+                if (matches[i] < 0) { matches[i] = -matches[i]; }
             }
         }
         return matches;
@@ -190,6 +394,9 @@ internal class JsonMemberMapping {
     internal int FieldIndex;
     internal string FieldName;
     internal string JsonName;
+    internal string AltName;
+    internal string AltName2;
+    internal bool HasExplicitName;
     internal string OutputName;
     internal string DefaultValue;
     internal bool Required;
