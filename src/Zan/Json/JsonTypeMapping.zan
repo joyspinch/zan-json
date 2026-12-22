@@ -15,6 +15,7 @@ internal class JsonTypeMapping {
     internal bool HasDefaults;
     internal bool HasAliases;
     internal bool CanDirectScan;
+    internal int RawJsonFieldIndex;
     internal long AllFieldsMask;
     private int[] buckets;
     private int[] next;
@@ -50,6 +51,7 @@ internal class JsonTypeMapping {
 
     private static JsonTypeMapping Build(TypeInfo type) {
         JsonTypeMapping result = new JsonTypeMapping();
+        result.RawJsonFieldIndex = -1;
         string tname = type.Name;
         if (Json.IsJsonValueType(tname) || Json.IsJsonValueType(type.FullName)) {
             result.RootKind = JsonMemberKind.Value;
@@ -92,6 +94,9 @@ internal class JsonTypeMapping {
             if (field.DefaultValue.Length > 0) { hasDef = true; }
             field.Type = type.GetFieldTypeInfo(i);
             field.Kind = JsonMemberMapping.Classify(type.GetFieldType(i), field.Type);
+            if (!field.HasExplicitName && field.FieldName == "RawJson" && field.Kind == JsonMemberKind.Value) {
+                result.RawJsonFieldIndex = i;
+            }
             fields.Add(field);
         }
         int n = fields.Count;
@@ -115,7 +120,7 @@ internal class JsonTypeMapping {
         result.FieldArray = arr;
         result.HasRequired = hasReq;
         result.HasDefaults = hasDef;
-        result.CanDirectScan = n <= 64;
+        result.CanDirectScan = n <= 64 && result.RawJsonFieldIndex < 0;
         if (n == 64) {
             result.AllFieldsMask = -1L;
         } else if (n > 0 && n < 64) {

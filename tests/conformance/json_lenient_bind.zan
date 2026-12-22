@@ -47,8 +47,6 @@ public class PrecedenceDto {
     public int ExplicitSnakeId;
 }
 
-// 3-level nested DTO whose inner List<DeepOrderLineDto> is NEVER directly instantiated
-// via `new List<DeepOrderLineDto>()` or `Json.Deserialize<DeepOrderRootDto>` in user code.
 public class DeepOrderLineDto {
     public string SkuCode;
     public int Qty;
@@ -61,6 +59,19 @@ public class DeepOrderHeaderDto {
 
 public class DeepOrderRootDto {
     public List<DeepOrderHeaderDto> Orders;
+}
+
+public class RawAwareItemDto {
+    public JsonValue RawJson;
+    public long AdId;
+    public double StatCost;
+}
+
+public class TopWrappedDto {
+    public List<SkuDetailDto> Skus = new List<SkuDetailDto>();
+    public List<string> Tags = new List<string>();
+    public List<long> ItemIds = new List<long>();
+    public List<SkuDetailDto> EmptyWrapped = new List<SkuDetailDto>();
 }
 
 public class Program {
@@ -133,6 +144,30 @@ public class Program {
             && deepOrder.Orders[0].SoId == "SO-99" && deepOrder.Orders[0].Lines != null
             && deepOrder.Orders[0].Lines.Count == 1 && deepOrder.Orders[0].Lines[0].SkuCode == "SKU-DEEP"
             && deepOrder.Orders[0].Lines[0].Qty == 4, "3-level unmonomorphized nested List<T> via generic unwrap");
+
+        // 7. Automatic RawJson capture on DTOs (preserving arbitrary dynamic fields like stats_info)
+        JsonValue oeRoot = JsonValue.Parse("{\"ad_id\":5001,\"stat_cost\":88.5,\"stats_info\":{\"roi2\":2.4}}");
+        RawAwareItemDto rawDto = Json.Bind<RawAwareItemDto>(oeRoot);
+        Check(rawDto != null && rawDto.AdId == 5001L && rawDto.RawJson != null
+            && rawDto.RawJson.Get("stats_info") != null && rawDto.RawJson.Get("stats_info").Double("roi2", 0.0) == 2.4,
+            "automatic RawJson capture from JsonValue");
+        RawAwareItemDto rawFromStr = Json.Bind<RawAwareItemDto>("{\"ad_id\":5002,\"stat_cost\":12.0,\"extra_tag\":\"x\"}");
+        Check(rawFromStr != null && rawFromStr.AdId == 5002L && rawFromStr.RawJson != null && rawFromStr.RawJson.Str("extra_tag", "") == "x",
+            "automatic RawJson capture from string");
+
+        // 8. TOP/SOAP single-key XML-to-JSON wrapped arrays & empty object list wrapper
+        string topXmlJson = "{"
+            + "\"skus\":{\"product_sku_do\":[{\"auction_sku_id\":701,\"outer_id\":\"TOP-1\"}]},"
+            + "\"tags\":{\"string\":[\"hot\",\"new\"]},"
+            + "\"item_ids\":{\"number\":[\"9001\",9002]},"
+            + "\"empty_wrapped\":{}"
+            + "}";
+        TopWrappedDto topDto = Json.Bind<TopWrappedDto>(JsonValue.Parse(topXmlJson));
+        Check(topDto != null && topDto.Skus != null && topDto.Skus.Count == 1 && topDto.Skus[0].AuctionSkuId == 701L
+            && topDto.Tags.Count == 2 && topDto.Tags[1] == "new"
+            && topDto.ItemIds.Count == 2 && topDto.ItemIds[0] == 9001L && topDto.ItemIds[1] == 9002L
+            && topDto.EmptyWrapped != null && topDto.EmptyWrapped.Count == 0,
+            "TOP XML-to-JSON wrapped object/scalar/empty arrays");
 
         if (failures > 0) {
             throw new Exception("json_lenient_bind failed: " + Convert.ToString(failures));

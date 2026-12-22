@@ -167,6 +167,14 @@ public partial class Json {
     }
 
     private static T DeserializeWithTape<T>(string json, TypeInfo ti, JsonTypeMapping mapping, JsonParseLimits limits) {
+        if (mapping != null && mapping.RawJsonFieldIndex >= 0) {
+            JsonDoc ownedDoc = JsonDoc.Parse(json, limits);
+            if (ownedDoc == null || ownedDoc.slotCount == 0) {
+                throw new Exception("Invalid JSON root");
+            }
+            JsonTypeMapping om = mapping;
+            return (T)Json.BindObject(ownedDoc, ownedDoc.root, ti, ref om);
+        }
         JsonScratch sc = JsonDoc.RentScratch();
         try {
             JsonDoc doc = JsonDoc.BorrowParse(json, sc, false, limits);
@@ -728,6 +736,8 @@ public partial class Json {
         object obj = ti.CreateInstance();
         if (mapping == null) { mapping = JsonTypeMapping.Get(ti); }
         int n = mapping.Fields.Count;
+        int rawJsonIdx = mapping.RawJsonFieldIndex;
+        bool sawRawJson = false;
         int[] matches = mapping.MatchProperties(doc, at);
         int pCur = matches == null ? doc.FirstProperty(at) : -1;
         for (int i = 0; i < n; i = i + 1) {
@@ -757,6 +767,7 @@ public partial class Json {
             } else if (doc.KindAt(fv) != 0) {
                 JsonMemberKind kind = field.Kind;
                 int fidx = field.FieldIndex;
+                if (fidx == rawJsonIdx) { sawRawJson = true; }
                 if (kind == JsonMemberKind.String) {
                     obj.SetFieldStringAt(fidx, doc.StrAt(fv, ""));
                 } else if (kind == JsonMemberKind.Int || kind == JsonMemberKind.UnsignedInt) {
@@ -771,6 +782,9 @@ public partial class Json {
                     Json.ReadFieldAt(obj, fidx, kind, field.Type, doc, fv);
                 }
             }
+        }
+        if (rawJsonIdx >= 0 && !sawRawJson) {
+            obj.SetFieldObjectAt(rawJsonIdx, (object)JsonValue.FromDoc(doc, at));
         }
         return obj;
     }
@@ -1036,6 +1050,29 @@ public partial class Json {
         if (list == null) {
             list = Json.CreateListFallback(elemName, elemKind);
             if (list == null) { throw new Exception("Cannot create JSON list: " + listTi.Name); }
+        }
+        if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 5) {
+            int propCount = doc.Count(at);
+            if (propCount == 0) {
+                return list;
+            }
+            if (propCount == 1) {
+                int innerVal = doc.ValAt(at, 0);
+                if (innerVal >= 0 && doc.KindAt(innerVal) == 4) {
+                    bool isWrappedList = true;
+                    if (elemKind == "class" && !Json.IsJsonValueType(elemName)
+                            && !Json.IsListType(elemName) && !Json.IsDictType(elemName)) {
+                        string wrapperKey = doc.KeyAt(at, 0);
+                        JsonTypeMapping em = JsonTypeMapping.Get(elemTi);
+                        if (em.FindField(wrapperKey, 0, wrapperKey.Length) >= 0) {
+                            isWrappedList = false;
+                        }
+                    }
+                    if (isWrappedList) {
+                        at = innerVal;
+                    }
+                }
+            }
         }
         if (at >= 0 && at < doc.slotCount) {
             JsonTypeMapping mapping = null;
