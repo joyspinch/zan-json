@@ -138,7 +138,8 @@ class App {
         if (missingCount != 0) { throw new Exception("foreach on missing array should yield 0"); }
 
         // 7. 一跳文件读写 Json.SaveFile / Json.LoadFile
-        string tmpPath = "/tmp/zan_json_ergonomic_test/cfg.json";
+        string tmpDir = "build/_probe/zan_json_ergonomic_test";
+        string tmpPath = tmpDir + "/cfg.json";
         if (!Json.SaveFile<OrderSummary>(tmpPath, ord, true)) {
             throw new Exception("Json.SaveFile failed");
         }
@@ -148,8 +149,10 @@ class App {
         }
         OrderSummary missingFallback = new OrderSummary();
         missingFallback.buyer = "fallback";
-        OrderSummary fb = Json.LoadFile<OrderSummary>("/tmp/zan_json_ergonomic_test/not_found.json", missingFallback);
+        OrderSummary fb = Json.LoadFile<OrderSummary>(tmpDir + "/not_found.json", missingFallback);
         if (fb.buyer != "fallback") { throw new Exception("Json.LoadFile fallback failed"); }
+        if (System.IO.File.Exists(tmpPath)) { System.IO.File.Delete(tmpPath); }
+        if (System.IO.Directory.Exists(tmpDir)) { System.IO.Directory.Delete(tmpDir); }
 
         Console.WriteLine("json_ergonomic_facade PASS");
     }
