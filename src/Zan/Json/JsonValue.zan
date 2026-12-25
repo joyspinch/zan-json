@@ -1090,28 +1090,3 @@ public partial class JsonValue {
     // 紧凑/排版序列化 (ToJson/PrettyToJson)、类型转换 (As*/Str/Int)
     // 与解析构建 (FromDoc/Parse) 见 JsonValue.Convert.zan
 }
-
-// JsonValue 数组零分配值枚举器。
-public struct JsonValueEnumerator {
-    private JsonValue arr;
-    private int idx;
-    private int count;
-
-    public JsonValueEnumerator(JsonValue arr) {
-        this.arr = arr;
-        this.idx = -1;
-        this.count = (arr != null && arr.IsArray()) ? arr.Count() : 0;
-    }
-
-    public bool MoveNext() {
-        this.idx = this.idx + 1;
-        return this.idx < this.count;
-    }
-
-    public JsonValue Current {
-        get {
-            JsonValue v = this.arr.At(this.idx);
-            return v != null ? v : JsonValue.NullVal;
-        }
-    }
-}
