@@ -6,6 +6,8 @@ namespace Zan.Json;
 // 驱动 JsonValue.Parse 的源字符串游标（Zan 没有
 // ref/out 参数，所以位置保存在该对象上）。
 public class JsonReader {
+    private static byte[] EmptyBuf = new byte[0];
+    private static string[] EmptyKeys = new string[0];
     // 源字符串。
     public string s;
     // 源指针（直接借用字符串底层内存地址，彻底杜绝 ToBytes 堆分配与中间拷贝）。
@@ -24,18 +26,19 @@ public class JsonReader {
     public bool strict;
     // 首个语法错误的字节位置；无错误为 -1。
     public int errPos;
-    private StringBuilder escapedString;
+    private StringBuilder? escapedString;
     private string[] keyCache;
 
     public JsonReader() {
         this.s = "";
         this.ptr = (nint)0;
-        this.buf = null;
+        this.buf = JsonReader.EmptyBuf;
         this.pos = 0;
         this.len = 0;
         this.strict = false;
         this.errPos = -1;
-        this.keyCache = null;
+        this.escapedString = null;
+        this.keyCache = JsonReader.EmptyKeys;
     }
 
     // 创建宽松模式游标。
@@ -44,7 +47,7 @@ public class JsonReader {
         JsonReader r = new JsonReader();
         r.s = safe;
         r.ptr = safe.Length > 0 ? (nint)safe : (nint)0;
-        r.buf = null;
+        r.buf = JsonReader.EmptyBuf;
         r.pos = 0;
         r.len = safe.Length;
         r.strict = false;
@@ -243,7 +246,7 @@ public class JsonReader {
         this.pos = foundEnd + 1;
         if (klen == 0) { return ""; }
         string[] pool = this.keyCache;
-        if (pool == null) {
+        if (pool.Length == 0) {
             pool = new string[128];
             this.keyCache = pool;
         }
@@ -268,6 +271,8 @@ public class JsonReader {
     // 错误语义同 ReadValueAt。
     public JsonValue ReadObjectAt(int depth) {
         JsonValue obj = JsonValue.NewObject();
+        List<string> ks = obj.keys!;
+        List<JsonValue> vs = obj.vals!;
         pos = pos + 1;  // 消费 '{'
         int n = this.len;
         if (this.ptr != (nint)0) {
@@ -284,8 +289,8 @@ public class JsonReader {
                 JsonValue v = ReadValueAt(depth + 1);
                 if (strict && Failed()) { return obj; }
                 // The parser owns both nodes. The fresh child cannot reference its parent.
-                obj.keys.Add(key);
-                obj.vals.Add(v);
+                ks.Add(key);
+                vs.Add(v);
                 if (pos < n && sp[pos] <= 32) { SkipWs(); }
                 if (pos < n) {
                     int c = sp[pos];
@@ -315,8 +320,8 @@ public class JsonReader {
             JsonValue v = ReadValueAt(depth + 1);
             if (strict && Failed()) { return obj; }
             // The parser owns both nodes. The fresh child cannot reference its parent.
-            obj.keys.Add(key);
-            obj.vals.Add(v);
+            ks.Add(key);
+            vs.Add(v);
             SkipWs();
             int c = CurB();
             if (c == 44) { pos = pos + 1; }  // ','
@@ -333,6 +338,7 @@ public class JsonReader {
     // 游标处为 '[' 时读数组；错误语义同 ReadObjectAt。
     public JsonValue ReadArrayAt(int depth) {
         JsonValue arr = JsonValue.NewArray();
+        List<JsonValue> items = arr.items!;
         pos = pos + 1;  // 消费 '['
         int n = this.len;
         if (this.ptr != (nint)0) {
@@ -343,7 +349,7 @@ public class JsonReader {
                 JsonValue v = ReadValueAt(depth + 1);
                 if (strict && Failed()) { return arr; }
                 // Only parser-created values enter this list.
-                arr.items.Add(v);
+                items.Add(v);
                 if (pos < n && sp[pos] <= 32) { SkipWs(); }
                 if (pos < n) {
                     int c = sp[pos];
@@ -367,7 +373,7 @@ public class JsonReader {
             JsonValue v = ReadValueAt(depth + 1);
             if (strict && Failed()) { return arr; }
             // Only parser-created values enter this list.
-            arr.items.Add(v);
+            items.Add(v);
             SkipWs();
             int c = CurB();
             if (c == 44) { pos = pos + 1; }  // ','
@@ -424,8 +430,14 @@ public class JsonReader {
                 pos = pos + 1;
             }
         }
-        if (this.escapedString == null) { this.escapedString = new StringBuilder(); }
-        StringBuilder sb = this.escapedString;
+        StringBuilder? existingSb = this.escapedString;
+        StringBuilder sb;
+        if (existingSb == null) {
+            sb = new StringBuilder();
+            this.escapedString = sb;
+        } else {
+            sb = existingSb;
+        }
         sb.Clear();
         if (pos > start) {
             if (this.ptr != (nint)0) { sb.Append(new StringView(this.ptr + (nint)start, pos - start)); }

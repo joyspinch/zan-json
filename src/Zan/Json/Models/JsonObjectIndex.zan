@@ -5,6 +5,7 @@ namespace Zan.Json;
 // Read-only lookup for one object in an existing tape. The document owns the key bytes.
 public class JsonObjectIndex {
     private const int MaxProbes = 32;
+    private static long[] EmptyBuckets = new long[0];
     private JsonDoc doc;
     private int objectSlot;
     private long[] buckets;
@@ -12,6 +13,7 @@ public class JsonObjectIndex {
     internal JsonObjectIndex(JsonDoc doc, int at) {
         this.doc = doc;
         this.objectSlot = at;
+        this.buckets = JsonObjectIndex.EmptyBuckets;
         int count = doc.Count(at);
         if (count <= 8 || count > 536870912) { return; }
         int capacity = 16;
@@ -34,7 +36,7 @@ public class JsonObjectIndex {
     public int Get(string key) {
         if (key == null || this.doc.slots == null) { return -1; }
         long[] table = this.buckets;
-        if (table == null) { return this.doc.Get(this.objectSlot, key); }
+        if (table.Length == 0) { return this.doc.Get(this.objectSlot, key); }
         StringView view = StringView.FromString(key);
         int bucket = this.FindBucket(table, view, JsonObjectIndex.HashKey(view));
         if (bucket < 0 || table[bucket] == 0L) { return -1; }

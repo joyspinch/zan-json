@@ -19,8 +19,8 @@ public class JsonScratch {
     internal const int MaxRetainedSourceBytes = 4 * 1024 * 1024;
     internal const int MaxRetainedPairs = 131072;
     internal bool leased;
-    internal JsonScratch next;
-    internal JsonDoc scratchDoc;
+    internal JsonScratch? next;
+    internal JsonDoc? scratchDoc;
 
     public JsonScratch() {
         this.buf = new byte[4096 + 32];
@@ -30,6 +30,8 @@ public class JsonScratch {
         this.counts = new long[4];
         this.keyPool = new string[256];
         this.valPool = new string[256];
+        this.next = null;
+        this.scratchDoc = null;
     }
 
     public void EnsureCapacity(int len, int slotCap, int pairCap) {

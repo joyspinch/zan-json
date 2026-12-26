@@ -29,27 +29,34 @@ public partial class JsonValue {
     private int EstimateJsonCapacityHint() {
         if (this.tapeDoc != null) { this.EnsureMaterialized(); }
         if (this.kind == 4) {
-            int n = this.numArr != null ? this.numArr.Length : (this.items != null ? this.items.Count : 0);
+            double[]? na = this.numArr;
+            List<JsonValue>? it = this.items;
+            int n = na != null ? na.Length : (it != null ? it.Count : 0);
             long est = 32L + (long)n * 96L;
             if (est > 262144L) { est = 262144L; }
             return est < 256L ? 256 : (int)est;
         }
         if (this.kind == 5) {
-            int n = this.keys != null ? this.keys.Count : 0;
+            List<string>? ks = this.keys;
+            List<JsonValue>? vs = this.vals;
+            int n = ks != null ? ks.Count : 0;
             long est = 64L + (long)n * 96L;
-            if (this.vals != null) {
+            if (vs != null) {
                 for (int i = 0; i < n && i < 16; i = i + 1) {
-                    JsonValue cv = this.vals[i];
+                    JsonValue cv = vs[i];
                     if (cv != null) {
                         if (cv.kind == 3 && cv.strVal != null) {
                             // Bound escape headroom for large, mostly unescaped strings.
                             int len = cv.strVal.Length;
                             est += (long)len + (len < 256 ? len : 256);
                         } else if (cv.kind == 4) {
-                            int cn = cv.numArr != null ? cv.numArr.Length : (cv.items != null ? cv.items.Count : 0);
+                            double[]? cna = cv.numArr;
+                            List<JsonValue>? cit = cv.items;
+                            int cn = cna != null ? cna.Length : (cit != null ? cit.Count : 0);
                             est = est + (long)cn * 96L;
-                        } else if (cv.kind == 5 && cv.keys != null) {
-                            est = est + (long)cv.keys.Count * 64L;
+                        } else if (cv.kind == 5) {
+                            List<string>? cks = cv.keys;
+                            if (cks != null) { est = est + (long)cks.Count * 64L; }
                         }
                     }
                 }
@@ -173,12 +180,13 @@ public partial class JsonValue {
         }
         if (kind == 4) {
             JsonValue.WriteByteVal(w, (byte)91);
-            if (this.numArr != null) {
-                w.budget = w.budget - this.numArr.Length;
+            double[]? na = this.numArr;
+            if (na != null) {
+                w.budget = w.budget - na.Length;
                 if (w.budget < 0) { throw new JsonException("JSON serialized node budget exceeded"); }
-                for (int i = 0; i < this.numArr.Length; i = i + 1) {
+                for (int i = 0; i < na.Length; i = i + 1) {
                     if (i > 0) { JsonValue.WriteByteVal(w, (byte)44); }
-                    double d = this.numArr[i];
+                    double d = na[i];
                     if (d != d || d - d != 0) { JsonValue.WriteRawStr(w, "null"); }
                     else { JsonValue.WriteRawStr(w, Convert.ToString(d)); }
                 }
@@ -330,15 +338,16 @@ public partial class JsonValue {
         }
         if (kind == 4) {
             sb.Append("[");
-            if (this.numArr != null) {
-                budget = budget - this.numArr.Length;
+            double[]? na = this.numArr;
+            if (na != null) {
+                budget = budget - na.Length;
                 if (budget < 0) {
                     throw new JsonException("JSON serialized node budget exceeded");
                 }
                 // 元素按 NewDouble 的 numD 分支渲染（NaN/±Inf → null）。
-                for (int i = 0; i < this.numArr.Length; i = i + 1) {
+                for (int i = 0; i < na.Length; i = i + 1) {
                     if (i > 0) { sb.Append(","); }
-                    double d = this.numArr[i];
+                    double d = na[i];
                     if (d != d || d - d != 0) { sb.Append("null"); }
                     else { sb.Append(d); }
                 }
@@ -469,20 +478,21 @@ public partial class JsonValue {
             return;
         }
         if (kind == 4) {
-            if (this.numArr != null) {
-                budget = budget - this.numArr.Length;
+            double[]? na = this.numArr;
+            if (na != null) {
+                budget = budget - na.Length;
                 if (budget < 0) {
                     throw new JsonException("JSON serialized node budget exceeded");
                 }
                 // 元素渲染同 WriteToAt 的 numArr 分支（numD 分支）。
-                if (this.numArr.Length == 0) { sb.Append("[]"); return; }
+                if (na.Length == 0) { sb.Append("[]"); return; }
                 sb.Append("[\n");
-                for (int i = 0; i < this.numArr.Length; i = i + 1) {
+                for (int i = 0; i < na.Length; i = i + 1) {
                     JsonValue.AppendPrettyIndent(sb, depth + 1);
-                    double d = this.numArr[i];
+                    double d = na[i];
                     if (d != d || d - d != 0) { sb.Append("null"); }
                     else { sb.Append(d); }
-                    if (i < this.numArr.Length - 1) { sb.Append(","); }
+                    if (i < na.Length - 1) { sb.Append(","); }
                     sb.Append("\n");
                 }
                 JsonValue.AppendPrettyIndent(sb, depth);
@@ -746,14 +756,14 @@ public partial class JsonValue {
 
     // `key` 的字符串值，缺失或类型不符时退回 `dflt`。
     public string Str(string key, string dflt) {
-        JsonValue v = Get(key);
+        JsonValue? v = Get(key);
         if (v == null) { return dflt; }
         return v.AsString(dflt);
     }
 
     // `key` 的整数值，缺失或类型不符时退回 `dflt`。
     public int Int(string key, int dflt) {
-        JsonValue v = Get(key);
+        JsonValue? v = Get(key);
         if (v == null) { return dflt; }
         return v.AsInt(dflt);
     }
@@ -761,32 +771,32 @@ public partial class JsonValue {
     // 点分路径的类型化读取：路径上任何一段缺失（PathGet 返回 null）都
     // 退回 `dflt`，而不是让调用方对 null 调 AsString/AsInt 而崩溃。
     public string PathStr(string path, string dflt) {
-        JsonValue v = PathGet(path);
+        JsonValue? v = PathGet(path);
         if (v == null) { return dflt; }
         return v.AsString(dflt);
     }
 
     // 同 PathStr，整数版。
     public int PathInt(string path, int dflt) {
-        JsonValue v = PathGet(path);
+        JsonValue? v = PathGet(path);
         if (v == null) { return dflt; }
         return v.AsInt(dflt);
     }
 
     public long PathLong(string path, long dflt) {
-        JsonValue v = PathGet(path);
+        JsonValue? v = PathGet(path);
         if (v == null) { return dflt; }
         return v.AsLong(dflt);
     }
 
     public double PathDouble(string path, double dflt) {
-        JsonValue v = PathGet(path);
+        JsonValue? v = PathGet(path);
         if (v == null) { return dflt; }
         return v.AsDouble(dflt);
     }
 
     public bool PathBool(string path, bool dflt) {
-        JsonValue v = PathGet(path);
+        JsonValue? v = PathGet(path);
         if (v == null) { return dflt; }
         return v.AsBool(dflt);
     }
@@ -819,21 +829,21 @@ public partial class JsonValue {
 
     // `key` 的 64 位整数值，缺失或类型不符时退回 `dflt`。
     public long Long(string key, long dflt) {
-        JsonValue v = Get(key);
+        JsonValue? v = Get(key);
         if (v == null) { return dflt; }
         return v.AsLong(dflt);
     }
 
     // `key` 的布尔值，缺失或类型不符时退回 `dflt`。
     public bool Bool(string key, bool dflt) {
-        JsonValue v = Get(key);
+        JsonValue? v = Get(key);
         if (v == null) { return dflt; }
         return v.AsBool(dflt);
     }
 
     // `key` 的浮点值，缺失或解析不出时退回 `dflt`。
     public double Double(string key, double dflt) {
-        JsonValue v = Get(key);
+        JsonValue? v = Get(key);
         if (v == null) { return dflt; }
         return v.AsDouble(dflt);
     }
@@ -880,7 +890,7 @@ public partial class JsonValue {
     // 从线程局部复用池中快速按原位字节去重键名，避免重复 Substring 产生的堆分配与 ARC 追踪。
     public static string InternKey(JsonDoc doc, int keyStart, int keyLen) {
         if (doc == null) { return ""; }
-        string[] pool = keyStart >= 0 && keyLen <= JsonScratch.MaxCachedKeyBytes ? JsonDoc.GetScratch().keyPool : null;
+        string[] pool = keyStart >= 0 && keyLen <= JsonScratch.MaxCachedKeyBytes ? JsonDoc.GetScratch().keyPool : JsonTypeMapping.EmptyStrings;
         return JsonValue.InternKeyFast(doc, keyStart, keyLen, doc.src, doc.buf, pool);
     }
 
@@ -948,13 +958,14 @@ public partial class JsonValue {
 
     private static string InternKeyFast(JsonDoc doc, int keyStart, int keyLen, string src, byte[] buf, string[] pool) {
         if (keyStart < 0) {
-            if (doc.escPool == null || keyLen < 0 || keyLen >= doc.escPool.Count) { return ""; }
-            return doc.escPool[keyLen];
+            List<string>? ep = doc.escPool;
+            if (ep == null || keyLen < 0 || keyLen >= ep.Count) { return ""; }
+            return ep[keyLen];
         }
         if (keyLen <= 0 || src == null || keyStart > src.Length || keyLen > src.Length - keyStart) {
             return "";
         }
-        if (keyLen <= JsonScratch.MaxCachedKeyBytes && pool != null) {
+        if (keyLen <= JsonScratch.MaxCachedKeyBytes && pool.Length > 0) {
             int first = src[keyStart] & 255;
             int last = src[keyStart + keyLen - 1] & 255;
             int h = (keyLen * 33 + first * 17 + last) & 255;
@@ -1069,8 +1080,9 @@ public partial class JsonValue {
                 }
             }
             JsonValue arr = JsonValue.NewArrayWithCap(n);
+            List<JsonValue> arrItems = arr.items!;
             for (int i = 0; i < n; i = i + 1) {
-                arr.items.Add(JsonValue.FromDocFast(doc, slots, pairs, src, buf, c, slotCount,
+                arrItems.Add(JsonValue.FromDocFast(doc, slots, pairs, src, buf, c, slotCount,
                     keyPool, valPool, nullSing, trueSing, falseSing, zeroSing, oneSing));
                 int ck = (int)(slots[c].a & 255L);
                 c = (ck == 4 || ck == 5) ? c + (int)(slots[c].b >> 31) : c + 1;
@@ -1081,13 +1093,15 @@ public partial class JsonValue {
             int n = (int)(sl.b & 2147483647L);
             if (n == 0) { return JsonValue.NewObject(); }
             JsonValue obj = JsonValue.NewObjectWithCap(n);
+            List<string> objKeys = obj.keys!;
+            List<JsonValue> objVals = obj.vals!;
             int p = (int)(slotA >> 8);
             int seen = 0;
             while (p >= 0 && seen < n) {
                 JsonPair pair = pairs[p];
                 string key = JsonValue.InternKeyFast(doc, pair.keyStart, pair.keyLen, src, buf, keyPool);
-                obj.keys.Add(key);
-                obj.vals.Add(JsonValue.FromDocFast(doc, slots, pairs, src, buf, pair.valueSlot, slotCount,
+                objKeys.Add(key);
+                objVals.Add(JsonValue.FromDocFast(doc, slots, pairs, src, buf, pair.valueSlot, slotCount,
                     keyPool, valPool, nullSing, trueSing, falseSing, zeroSing, oneSing));
                 p = pair.nextPair;
                 seen = seen + 1;
@@ -1147,7 +1161,7 @@ public partial class JsonValue {
         return JsonValue.Parse(src, null);
     }
 
-    public static JsonValue Parse(string src, JsonParseLimits limits) {
+    public static JsonValue Parse(string src, JsonParseLimits? limits) {
         JsonDoc doc = JsonDoc.Parse(src, limits);
         if (doc == null || doc.root < 0 || doc.root >= doc.slotCount) { return JsonValue.NullVal; }
         return JsonValue.WrapTapeNode(doc, doc.root);

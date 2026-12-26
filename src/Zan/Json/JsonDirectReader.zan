@@ -345,7 +345,7 @@ public class JsonDirectReader {
         return pos == len;
     }
 
-    internal static object TryDeserializeObject(string json, TypeInfo ti, JsonTypeMapping mapping) {
+    internal static object? TryDeserializeObject(string json, TypeInfo ti, JsonTypeMapping mapping) {
         nint ptr = (nint)json;
         int len = json.Length;
         Span<byte> sp = new Span<byte>(ptr, len);
