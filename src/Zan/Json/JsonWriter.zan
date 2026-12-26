@@ -14,14 +14,14 @@ public class JsonWriter {
     // 容器类型：按位标记：bit 0-1 = 状态，bit 2 = 1 表示对象，0 表示数组
 
     public JsonWriter() {
-        this.sb = new StringBuilder();
-        this.stack = new int[64];
+        this.sb = new StringBuilder(256);
+        this.stack = new int[16];
         this.depth = 0;
     }
 
     public JsonWriter(StringBuilder target) {
-        this.sb = target != null ? target : new StringBuilder();
-        this.stack = new int[64];
+        this.sb = target != null ? target : new StringBuilder(256);
+        this.stack = new int[16];
         this.depth = 0;
     }
 

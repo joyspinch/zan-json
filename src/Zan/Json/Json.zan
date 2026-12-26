@@ -27,7 +27,7 @@ public partial class Json {
     }
 
     public static string Serialize<T>(T obj) {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(256);
         Json.WriteAnyAt<T>(sb, obj, 0);
         return sb.ToString();
     }
@@ -76,7 +76,7 @@ public partial class Json {
             return (T)Json.DeserializeObject(doc, fv, fti);
         }
         if (fk == 3) {
-            object embedded = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
+            object? embedded = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
             if (embedded != null) { return (T)embedded; }
         }
         return default(T);
@@ -88,7 +88,7 @@ public partial class Json {
         }
         sc = JsonDoc.RentScratch();
         // The generated codec enters its finally block only after this call returns.
-        JsonDoc doc = null;
+        JsonDoc? doc = null;
         try {
             doc = JsonDoc.BorrowParse(json, sc, false, null);
             if (doc == null || doc.slotCount == 0) { throw new Exception("Invalid JSON root"); }
@@ -99,7 +99,7 @@ public partial class Json {
         }
     }
 
-    public static void ReleaseDocForStatic(JsonDoc doc, JsonScratch sc) {
+    public static void ReleaseDocForStatic(JsonDoc? doc, JsonScratch? sc) {
         if (doc != null) { JsonDoc.ReleaseBorrowed(doc); }
         if (sc != null) { sc.leased = false; }
     }
@@ -128,7 +128,7 @@ public partial class Json {
         return Json.Deserialize<T>(json, null);
     }
 
-    public static T Deserialize<T>(string json, JsonParseLimits limits) {
+    public static T Deserialize<T>(string json, JsonParseLimits? limits) {
         if (json == null || json.Length == 0) {
             throw new Exception("Cannot deserialize null or empty JSON string");
         }
@@ -143,7 +143,8 @@ public partial class Json {
             if (sdoc == null || sdoc.slotCount == 0) { throw new Exception("Invalid JSON root"); }
             int r = sdoc.root;
             if (tname == "string") {
-                return (T)(object)(sdoc.KindAt(r) == 0 ? (string)null : sdoc.StrAt(r, ""));
+                if (sdoc.KindAt(r) == 0) { return default(T); }
+                return (T)(object)sdoc.StrAt(r, "");
             }
             if (tname == "int" || ti.Kind == "enum") { return (T)(object)sdoc.IntAt(r, 0); }
             if (tname == "short") { return (T)(object)(short)sdoc.IntAt(r, 0); }
@@ -160,19 +161,19 @@ public partial class Json {
             return (T)(object)jv;
         }
         if (limits == null && rk == JsonMemberKind.Object && mapping.CanDirectScan && JsonDoc.MaxDepth >= 1) {
-            object direct = JsonDirectReader.TryDeserializeObject(json, ti, mapping);
+            object? direct = JsonDirectReader.TryDeserializeObject(json, ti, mapping);
             if (direct != null) { return (T)direct; }
         }
         return Json.DeserializeWithTape<T>(json, ti, mapping, limits);
     }
 
-    private static T DeserializeWithTape<T>(string json, TypeInfo ti, JsonTypeMapping mapping, JsonParseLimits limits) {
+    private static T DeserializeWithTape<T>(string json, TypeInfo ti, JsonTypeMapping mapping, JsonParseLimits? limits) {
         if (mapping != null && mapping.RawJsonFieldIndex >= 0) {
             JsonDoc ownedDoc = JsonDoc.Parse(json, limits);
             if (ownedDoc == null || ownedDoc.slotCount == 0) {
                 throw new Exception("Invalid JSON root");
             }
-            JsonTypeMapping om = mapping;
+            JsonTypeMapping? om = mapping;
             return (T)Json.BindObject(ownedDoc, ownedDoc.root, ti, ref om);
         }
         JsonScratch sc = JsonDoc.RentScratch();
@@ -185,15 +186,15 @@ public partial class Json {
                 int root = doc.root;
                 JsonMemberKind rk = mapping.RootKind;
                 if (rk == JsonMemberKind.List) {
-                    object list = Json.DeserializeList(doc, root, ti);
+                    object? list = Json.DeserializeList(doc, root, ti);
                     return (T)list;
                 }
                 if (rk == JsonMemberKind.Dictionary) {
-                    object dict = Json.DeserializeDict(doc, root, ti);
+                    object? dict = Json.DeserializeDict(doc, root, ti);
                     return (T)dict;
                 }
-                JsonTypeMapping m = mapping;
-                object obj = Json.BindObject(doc, root, ti, ref m);
+                JsonTypeMapping? m = mapping;
+                object? obj = Json.BindObject(doc, root, ti, ref m);
                 return (T)obj;
             } finally {
                 JsonDoc.ReleaseBorrowed(doc);
@@ -213,7 +214,7 @@ public partial class Json {
         return -1;
     }
 
-    private static object TryDeserializeEmbeddedObject(JsonDoc doc, int fv, TypeInfo fti) {
+    private static object? TryDeserializeEmbeddedObject(JsonDoc doc, int fv, TypeInfo fti) {
         if (doc == null || fv < 0 || fv >= doc.slotCount || doc.KindAt(fv) != 3) { return null; }
         string raw = doc.StrOfSlot(fv);
         if (Json.FirstNonWsChar(raw) != 123) { return null; }
@@ -231,7 +232,7 @@ public partial class Json {
         }
     }
 
-    private static object TryDeserializeEmbeddedDict(string raw, TypeInfo dictTi) {
+    private static object? TryDeserializeEmbeddedDict(string raw, TypeInfo dictTi) {
         JsonScratch sc = JsonDoc.RentScratch();
         try {
             JsonDoc sub = JsonDoc.BorrowParse(raw, sc, false, null);
@@ -284,7 +285,7 @@ public partial class Json {
         if (rk == JsonMemberKind.Dictionary) {
             return (T)Json.DeserializeDict(doc, at, ti);
         }
-        JsonTypeMapping m = mapping;
+        JsonTypeMapping? m = mapping;
         return (T)Json.BindObject(doc, at, ti, ref m);
     }
 
@@ -297,8 +298,9 @@ public partial class Json {
 
     public static T Bind<T>(JsonValue val) {
         if (val == null || val.IsNull()) { return default(T); }
-        if (val.tapeDoc != null) {
-            return Json.Bind<T>(val.tapeDoc, val.tapeSlot);
+        JsonDoc? tdoc = val.tapeDoc;
+        if (tdoc != null) {
+            return Json.Bind<T>(tdoc, val.tapeSlot);
         }
         TypeInfo ti = typeof(T);
         string tname = ti.Name;
@@ -685,7 +687,7 @@ public partial class Json {
             int index = 0;
             bool valIsList = Json.IsListType(valName);
             bool valIsDict = Json.IsDictType(valName);
-            JsonTypeMapping valMapping = (!valIsList && !valIsDict && valName != "object" && d.Count > 0) ? JsonTypeMapping.Get(valTi) : null;
+            JsonTypeMapping? valMapping = (!valIsList && !valIsDict && valName != "object" && d.Count > 0) ? JsonTypeMapping.Get(valTi) : null;
             for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
                 Json.AppendDictKey(sb, d.RawKeyAt(raw), index++);
                 object v = d.RawValueAt(raw);
@@ -719,14 +721,14 @@ public partial class Json {
         sb.Append("}");
     }
 
-    public static object DeserializeObject(JsonDoc doc, int at, TypeInfo ti) {
-        JsonTypeMapping mapping = null;
+    public static object? DeserializeObject(JsonDoc doc, int at, TypeInfo ti) {
+        JsonTypeMapping? mapping = null;
         return Json.BindObject(doc, at, ti, ref mapping);
     }
 
-    private static object BindObject(JsonDoc doc, int at, TypeInfo ti, ref JsonTypeMapping mapping) {
+    private static object? BindObject(JsonDoc doc, int at, TypeInfo ti, ref JsonTypeMapping? mapping) {
         if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 3) {
-            object embedded = Json.TryDeserializeEmbeddedObject(doc, at, ti);
+            object? embedded = Json.TryDeserializeEmbeddedObject(doc, at, ti);
             if (embedded != null) { return embedded; }
             if (Json.FirstNonWsChar(doc.StrOfSlot(at)) < 0) { return null; }
         }
@@ -734,16 +736,19 @@ public partial class Json {
             throw new Exception("JSON root must be an object");
         }
         object obj = ti.CreateInstance();
-        if (mapping == null) { mapping = JsonTypeMapping.Get(ti); }
-        int n = mapping.Fields.Count;
-        int rawJsonIdx = mapping.RawJsonFieldIndex;
+        JsonTypeMapping? existing = mapping;
+        JsonTypeMapping m = existing != null ? existing : JsonTypeMapping.Get(ti);
+        mapping = m;
+        int n = m.Fields.Count;
+        int rawJsonIdx = m.RawJsonFieldIndex;
         bool sawRawJson = false;
-        int[] matches = mapping.MatchProperties(doc, at);
-        int pCur = matches == null ? doc.FirstProperty(at) : -1;
+        int[] matches = m.MatchProperties(doc, at);
+        bool hasMatches = matches.Length > 0;
+        int pCur = !hasMatches ? doc.FirstProperty(at) : -1;
         for (int i = 0; i < n; i = i + 1) {
-            JsonMemberMapping field = mapping.Fields[i];
+            JsonMemberMapping field = m.Fields[i];
             int fv = -1;
-            if (matches != null) {
+            if (hasMatches) {
                 fv = matches[i] - 1;
             } else if (pCur >= 0 && doc.PropertyNameEquals(pCur, field.JsonName)) {
                 fv = doc.PropertyValue(pCur);
@@ -817,20 +822,20 @@ public partial class Json {
         } else if (kind == JsonMemberKind.Value) {
             obj.SetFieldObjectAt(fidx, (object)JsonValue.FromDoc(doc, fv));
         } else if (kind == JsonMemberKind.List) {
-            object list = Json.DeserializeList(doc, fv, fti);
-            obj.SetFieldObjectAt(fidx, list);
+            object? list = Json.DeserializeList(doc, fv, fti);
+            if (list != null) { obj.SetFieldObjectAt(fidx, list); }
         } else if (kind == JsonMemberKind.Dictionary) {
             if (doc.KindAt(fv) == 5 || (doc.KindAt(fv) == 3 && Json.FirstNonWsChar(doc.StrOfSlot(fv)) == 123)) {
-                object dict = Json.DeserializeDict(doc, fv, fti);
-                obj.SetFieldObjectAt(fidx, dict);
+                object? dict = Json.DeserializeDict(doc, fv, fti);
+                if (dict != null) { obj.SetFieldObjectAt(fidx, dict); }
             }
         } else {
             int fk = doc.KindAt(fv);
             if (fk == 5) {
-                object child = Json.DeserializeObject(doc, fv, fti);
-                obj.SetFieldObjectAt(fidx, child);
+                object? child = Json.DeserializeObject(doc, fv, fti);
+                if (child != null) { obj.SetFieldObjectAt(fidx, child); }
             } else if (fk == 3) {
-                object child = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
+                object? child = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
                 if (child != null) { obj.SetFieldObjectAt(fidx, child); }
             }
         }
@@ -872,26 +877,26 @@ public partial class Json {
         } else if (kind == JsonMemberKind.Value) {
             obj.SetFieldObject(fname, (object)JsonValue.FromDoc(doc, fv));
         } else if (kind == JsonMemberKind.List) {
-            object list = Json.DeserializeList(doc, fv, fti);
-            obj.SetFieldObject(fname, list);
+            object? list = Json.DeserializeList(doc, fv, fti);
+            if (list != null) { obj.SetFieldObject(fname, list); }
         } else if (kind == JsonMemberKind.Dictionary) {
             if (doc.KindAt(fv) == 5 || (doc.KindAt(fv) == 3 && Json.FirstNonWsChar(doc.StrOfSlot(fv)) == 123)) {
-                object dict = Json.DeserializeDict(doc, fv, fti);
-                obj.SetFieldObject(fname, dict);
+                object? dict = Json.DeserializeDict(doc, fv, fti);
+                if (dict != null) { obj.SetFieldObject(fname, dict); }
             }
         } else {
             int fk = doc.KindAt(fv);
             if (fk == 5) {
-                object child = Json.DeserializeObject(doc, fv, fti);
-                obj.SetFieldObject(fname, child);
+                object? child = Json.DeserializeObject(doc, fv, fti);
+                if (child != null) { obj.SetFieldObject(fname, child); }
             } else if (fk == 3) {
-                object child = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
+                object? child = Json.TryDeserializeEmbeddedObject(doc, fv, fti);
                 if (child != null) { obj.SetFieldObject(fname, child); }
             }
         }
     }
 
-    public static object DeserializeDict(JsonDoc doc, int at, TypeInfo dictTi) {
+    public static object? DeserializeDict(JsonDoc doc, int at, TypeInfo dictTi) {
         if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 3) {
             string raw = doc.StrOfSlot(at);
             int c0 = Json.FirstNonWsChar(raw);
@@ -999,10 +1004,10 @@ public partial class Json {
             }
             return (object)dict;
         } else {
-            Dict<string, object> dict = new Dict<string, object>();
+            Dict<string, object?> dict = new Dict<string, object?>();
             bool valIsList = Json.IsListType(valName);
             bool valIsDict = Json.IsDictType(valName);
-            JsonTypeMapping valMapping = null;
+            JsonTypeMapping? valMapping = null;
             int p = (int)(doc.slots[at].a >> 8);
             while (p >= 0) {
                 JsonPair pair = doc.pairs[p];
@@ -1023,7 +1028,7 @@ public partial class Json {
         }
     }
 
-    private static object CreateListFallback(string elemName, string elemKind) {
+    private static object? CreateListFallback(string elemName, string elemKind) {
         if (elemName == "string") { return (object)new List<string>(); }
         if (elemName == "int") { return (object)new List<int>(); }
         if (elemName == "long") { return (object)new List<long>(); }
@@ -1040,13 +1045,13 @@ public partial class Json {
         return null;
     }
 
-    public static object DeserializeList(JsonDoc doc, int at, TypeInfo listTi) {
+    public static object? DeserializeList(JsonDoc doc, int at, TypeInfo listTi) {
         if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 0) { return null; }
         TypeInfo elemTi = listTi;
         if (listTi.TypeArgCount > 0) { elemTi = listTi.GetTypeArg(0); }
         string elemName = elemTi.Name;
         string elemKind = elemTi.Kind;
-        object list = listTi.CreateInstance();
+        object? list = listTi.CreateInstance();
         if (list == null) {
             list = Json.CreateListFallback(elemName, elemKind);
             if (list == null) { throw new Exception("Cannot create JSON list: " + listTi.Name); }
@@ -1075,7 +1080,7 @@ public partial class Json {
             }
         }
         if (at >= 0 && at < doc.slotCount) {
-            JsonTypeMapping mapping = null;
+            JsonTypeMapping? mapping = null;
             if (doc.KindAt(at) == 4) {
                 int count = doc.Count(at);
                 int child = doc.FirstChild(at);
@@ -1188,7 +1193,7 @@ public partial class Json {
                 if (c0 == 91) {
                     JsonScratch sc = JsonDoc.RentScratch();
                     try {
-                        JsonDoc sub = null;
+                        JsonDoc? sub = null;
                         bool parsedArr = false;
                         try {
                             sub = JsonDoc.BorrowParse(raw, sc, false, null);
@@ -1197,7 +1202,7 @@ public partial class Json {
                             if (elemName != "string") { throw; }
                         }
                         try {
-                            if (parsedArr) {
+                            if (parsedArr && sub != null) {
                                 return Json.DeserializeList(sub, sub.root, listTi);
                             }
                         } finally {
@@ -1222,12 +1227,12 @@ public partial class Json {
     }
 
     public static void DeserializeListItem(object list, TypeInfo elemTi, JsonDoc doc, int at) {
-        JsonTypeMapping mapping = null;
+        JsonTypeMapping? mapping = null;
         Json.BindListItem(list, elemTi, elemTi.Name, elemTi.Kind, doc, at, ref mapping);
     }
 
-    private static bool AppendRefListItem(object list, object item) {
-        List<object> objList = list as List<object>;
+    private static bool AppendRefListItem(object list, object? item) {
+        List<object?>? objList = list as List<object?>;
         if (objList != null) {
             objList.Add(item);
             return true;
@@ -1235,7 +1240,7 @@ public partial class Json {
         return list.Invoke("Add", item);
     }
 
-    private static void BindListItem(object list, TypeInfo elemTi, string elemName, string elemKind, JsonDoc doc, int at, ref JsonTypeMapping mapping) {
+    private static void BindListItem(object list, TypeInfo elemTi, string elemName, string elemKind, JsonDoc doc, int at, ref JsonTypeMapping? mapping) {
         bool added = false;
         if (elemName == "int" || elemKind == "enum") {
             List<int> il = list as List<int>;
