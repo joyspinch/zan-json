@@ -27,9 +27,14 @@ public partial class Json {
     }
 
     public static string Serialize<T>(T obj) {
-        StringBuilder sb = new StringBuilder(256);
-        Json.WriteAnyAt<T>(sb, obj, 0);
-        return sb.ToString();
+        JsonScratch? owner = null;
+        StringBuilder sb = JsonScratch.RentWriteSb(out owner);
+        try {
+            Json.WriteAnyAt<T>(sb, obj, 0);
+            return sb.ToString();
+        } finally {
+            JsonScratch.ReleaseWriteSb(owner, sb);
+        }
     }
 
     public static void WriteFiniteDouble(StringBuilder sb, double d) {
@@ -160,9 +165,14 @@ public partial class Json {
             JsonValue jv = JsonValue.Parse(json, limits);
             return (T)(object)jv;
         }
-        if (limits == null && rk == JsonMemberKind.Object && mapping.CanDirectScan && JsonDoc.MaxDepth >= 1) {
-            object? direct = JsonDirectReader.TryDeserializeObject(json, ti, mapping);
-            if (direct != null) { return (T)direct; }
+        if (limits == null) {
+            if (rk == JsonMemberKind.Object && mapping.CanDirectScan && JsonDoc.MaxDepth >= 1) {
+                object? direct = JsonDirectReader.TryDeserializeObject(json, ti, mapping);
+                if (direct != null) { return (T)direct; }
+            } else if (rk == JsonMemberKind.List && mapping.ElemIsObject && JsonDoc.MaxDepth >= 2) {
+                object? directList = JsonDirectReader.TryDeserializeListOfObjects(json, ti, mapping);
+                if (directList != null) { return (T)directList; }
+            }
         }
         return Json.DeserializeWithTape<T>(json, ti, mapping, limits);
     }
@@ -351,12 +361,12 @@ public partial class Json {
         if (depth > Json.MaxSerializeDepth) {
             throw new InvalidOperationException("JSON serialization exceeded maximum depth of 512 (possible cyclic reference)");
         }
-        sb.Append("{");
-        int n = mapping.Fields.Count;
+        JsonMemberMapping[] fields = mapping.FieldArray;
+        int n = fields.Length;
+        if (n == 0) { sb.Append("{}"); return; }
         for (int i = 0; i < n; i = i + 1) {
-            JsonMemberMapping field = mapping.Fields[i];
-            if (i > 0) { sb.Append(","); }
-            sb.Append(field.OutputName);
+            JsonMemberMapping field = fields[i];
+            sb.Append(i == 0 ? field.FirstOutputName : field.CommaOutputName);
             JsonMemberKind kind = field.Kind;
             int fidx = field.FieldIndex;
             if (kind == JsonMemberKind.String) {
@@ -484,12 +494,10 @@ public partial class Json {
             throw new InvalidOperationException("JSON serialization exceeded maximum depth of 512 (possible cyclic reference)");
         }
         sb.Append("[");
-        TypeInfo elemTi = listTi;
-        if (listTi.TypeArgCount > 0) {
-            elemTi = listTi.GetTypeArg(0);
-        }
-        string elemName = elemTi.Name;
-        string elemKind = elemTi.Kind;
+        JsonTypeMapping listMapping = JsonTypeMapping.Get(listTi);
+        TypeInfo elemTi = listMapping.RootKind == JsonMemberKind.List ? listMapping.ElemType : (listTi.TypeArgCount > 0 ? listTi.GetTypeArg(0) : listTi);
+        string elemName = listMapping.RootKind == JsonMemberKind.List ? listMapping.ElemName : elemTi.Name;
+        string elemKind = listMapping.RootKind == JsonMemberKind.List ? listMapping.ElemKind : elemTi.Kind;
 
         if (Json.IsListType(elemName)) {
             // Closed List<T> types are invariant. Read through the existing
@@ -565,21 +573,29 @@ public partial class Json {
         } else {
             int count = listObj.InvokeInt("Count");
             if (count > 0) {
-                JsonTypeMapping elemMapping = JsonTypeMapping.Get(elemTi);
-                int getIdx = listTi.FindMethod("Get");
+                JsonTypeMapping elemMapping = listMapping.RootKind == JsonMemberKind.List ? listMapping.GetElemMapping() : JsonTypeMapping.Get(elemTi);
+                int getIdx = listMapping.RootKind == JsonMemberKind.List ? listMapping.ListGetMethodIdx : listTi.FindMethod("Get");
                 if (getIdx >= 0) {
                     for (int j = 0; j < count; j = j + 1) {
                         if (j > 0) { sb.Append(","); }
                         object item = listObj.InvokeObjectAt(getIdx, j);
                         if (item == null) { sb.Append("null"); }
-                        else { Json.SerializeObjectWithMapping(sb, elemMapping, item, depth + 1); }
+                        else {
+                            IJsonStaticCodec codec = item as IJsonStaticCodec;
+                            if (codec != null) { codec.ZanJsonWriteTo(sb, depth + 1); }
+                            else { Json.SerializeObjectWithMapping(sb, elemMapping, item, depth + 1); }
+                        }
                     }
                 } else {
                     for (int j = 0; j < count; j = j + 1) {
                         if (j > 0) { sb.Append(","); }
                         object item = listObj.InvokeObject("Get", j);
                         if (item == null) { sb.Append("null"); }
-                        else { Json.SerializeObjectWithMapping(sb, elemMapping, item, depth + 1); }
+                        else {
+                            IJsonStaticCodec codec = item as IJsonStaticCodec;
+                            if (codec != null) { codec.ZanJsonWriteTo(sb, depth + 1); }
+                            else { Json.SerializeObjectWithMapping(sb, elemMapping, item, depth + 1); }
+                        }
                     }
                 }
             }
@@ -739,14 +755,15 @@ public partial class Json {
         JsonTypeMapping? existing = mapping;
         JsonTypeMapping m = existing != null ? existing : JsonTypeMapping.Get(ti);
         mapping = m;
-        int n = m.Fields.Count;
+        JsonMemberMapping[] fields = m.FieldArray;
+        int n = fields.Length;
         int rawJsonIdx = m.RawJsonFieldIndex;
         bool sawRawJson = false;
         int[] matches = m.MatchProperties(doc, at);
         bool hasMatches = matches.Length > 0;
         int pCur = !hasMatches ? doc.FirstProperty(at) : -1;
         for (int i = 0; i < n; i = i + 1) {
-            JsonMemberMapping field = m.Fields[i];
+            JsonMemberMapping field = fields[i];
             int fv = -1;
             if (hasMatches) {
                 fv = matches[i] - 1;
@@ -1047,10 +1064,10 @@ public partial class Json {
 
     public static object? DeserializeList(JsonDoc doc, int at, TypeInfo listTi) {
         if (at >= 0 && at < doc.slotCount && doc.KindAt(at) == 0) { return null; }
-        TypeInfo elemTi = listTi;
-        if (listTi.TypeArgCount > 0) { elemTi = listTi.GetTypeArg(0); }
-        string elemName = elemTi.Name;
-        string elemKind = elemTi.Kind;
+        JsonTypeMapping listMapping = JsonTypeMapping.Get(listTi);
+        TypeInfo elemTi = listMapping.RootKind == JsonMemberKind.List ? listMapping.ElemType : (listTi.TypeArgCount > 0 ? listTi.GetTypeArg(0) : listTi);
+        string elemName = listMapping.RootKind == JsonMemberKind.List ? listMapping.ElemName : elemTi.Name;
+        string elemKind = listMapping.RootKind == JsonMemberKind.List ? listMapping.ElemKind : elemTi.Kind;
         object? list = listTi.CreateInstance();
         if (list == null) {
             list = Json.CreateListFallback(elemName, elemKind);
@@ -1137,7 +1154,7 @@ public partial class Json {
                 } else if (elemKind != "enum" && elemName != "short" && elemName != "byte" && elemName != "float"
                         && !Json.IsJsonValueType(elemName) && !Json.IsListType(elemName) && !Json.IsDictType(elemName)) {
                     if (count > 0) {
-                        mapping = JsonTypeMapping.Get(elemTi);
+                        mapping = listMapping.RootKind == JsonMemberKind.List ? listMapping.GetElemMapping() : JsonTypeMapping.Get(elemTi);
                         List<object> objList = list as List<object>;
                         if (objList != null) {
                             objList.Reserve(count);
@@ -1154,7 +1171,7 @@ public partial class Json {
                             }
                             return list;
                         }
-                        int addIdx = listTi.FindMethod("Add");
+                        int addIdx = listMapping.RootKind == JsonMemberKind.List ? listMapping.ListAddMethodIdx : listTi.FindMethod("Add");
                         if (addIdx >= 0) {
                             for (int i = 0; i < count; i = i + 1) {
                                 int ck = doc.KindAt(child);

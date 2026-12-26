@@ -20,12 +20,27 @@ internal class JsonTypeMapping {
     internal bool CanDirectScan;
     internal int RawJsonFieldIndex;
     internal long AllFieldsMask;
+    internal TypeInfo ElemType;
+    internal string ElemName = "";
+    internal string ElemKind = "";
+    internal int ListGetMethodIdx = -1;
+    internal int ListAddMethodIdx = -1;
+    internal bool ElemIsObject;
+    private JsonTypeMapping? elemMapping;
     private int[] buckets = JsonTypeMapping.EmptyInts;
     private int[] next = JsonTypeMapping.EmptyInts;
     private int[] altBuckets = JsonTypeMapping.EmptyInts;
     private int[] altNext = JsonTypeMapping.EmptyInts;
     private int[] altFieldIdx = JsonTypeMapping.EmptyInts;
     private string[] altNames = JsonTypeMapping.EmptyStrings;
+
+    internal JsonTypeMapping GetElemMapping() {
+        JsonTypeMapping? existing = this.elemMapping;
+        if (existing != null) { return existing; }
+        JsonTypeMapping m = JsonTypeMapping.Get(this.ElemType);
+        this.elemMapping = m;
+        return m;
+    }
 
     internal static JsonTypeMapping Get(TypeInfo type) {
         // A TypeInfo points to the type's static reflection metadata. Its name can
@@ -63,6 +78,16 @@ internal class JsonTypeMapping {
         }
         if (Json.IsListType(tname)) {
             result.RootKind = JsonMemberKind.List;
+            TypeInfo elemTi = type.TypeArgCount > 0 ? type.GetTypeArg(0) : type;
+            result.ElemType = elemTi;
+            result.ElemName = elemTi.Name;
+            result.ElemKind = elemTi.Kind;
+            result.ListGetMethodIdx = type.FindMethod("Get");
+            result.ListAddMethodIdx = type.FindMethod("Add");
+            string en = result.ElemName;
+            result.ElemIsObject = result.ElemKind != "enum" && en != "string" && en != "int" && en != "long"
+                && en != "double" && en != "float" && en != "bool" && en != "short" && en != "byte"
+                && !Json.IsJsonValueType(en) && !Json.IsListType(en) && !Json.IsDictType(en);
             return result;
         }
         if (Json.IsDictType(tname)) {
@@ -87,11 +112,14 @@ internal class JsonTypeMapping {
             field.AltName = "";
             field.AltName2 = "";
             primaryNames.Add(field.JsonName);
-            StringBuilder keySb = new StringBuilder(field.JsonName.Length + 4);
+            StringBuilder keySb = new StringBuilder(field.JsonName.Length + 5);
             keySb.Append("\"");
             Encoding.JsonEscapeTo(keySb, field.JsonName);
             keySb.Append("\":");
-            field.OutputName = keySb.ToString();
+            string outName = keySb.ToString();
+            field.OutputName = outName;
+            field.FirstOutputName = "{" + outName;
+            field.CommaOutputName = "," + outName;
             field.DefaultValue = mapping.DefaultValue;
             field.Required = mapping.Required;
             if (field.Required) { hasReq = true; }
@@ -407,6 +435,8 @@ internal class JsonMemberMapping {
     internal string AltName2 = "";
     internal bool HasExplicitName;
     internal string OutputName = "";
+    internal string FirstOutputName = "";
+    internal string CommaOutputName = "";
     internal string DefaultValue = "";
     internal bool Required;
     internal TypeInfo Type;

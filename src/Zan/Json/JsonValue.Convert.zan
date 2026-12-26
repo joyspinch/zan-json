@@ -234,9 +234,14 @@ public partial class JsonValue {
     }
 
     public string ToJson() {
-        JsonOutBuffer w = new JsonOutBuffer(this.EstimateJsonCapacityHint(), JsonValue.MaxExpandedNodes);
-        this.WriteToByteBufBudget(w, 0);
-        return w.pos == 0 ? "" : Buffer.GetString(w.buf, 0, w.pos);
+        JsonScratch? owner = null;
+        JsonOutBuffer w = JsonScratch.RentOutBuffer(this.EstimateJsonCapacityHint(), JsonValue.MaxExpandedNodes, out owner);
+        try {
+            this.WriteToByteBufBudget(w, 0);
+            return w.pos == 0 ? "" : Buffer.GetString(w.buf, 0, w.pos);
+        } finally {
+            JsonScratch.ReleaseOutBuffer(owner, w);
+        }
     }
 
     // RFC 8259 数字语法校验，防止手工构造非法 numRaw 导致 JSON 注入。

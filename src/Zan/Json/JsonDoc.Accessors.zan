@@ -397,9 +397,14 @@ public partial class JsonDoc {
 
     public string ToJson(int at) {
         if (at < 0 || at >= this.slotCount) { return ""; }
-        StringBuilder sb = new StringBuilder();
-        this.WriteSlot(sb, at);
-        return sb.ToString();
+        JsonScratch? owner = null;
+        StringBuilder sb = JsonScratch.RentWriteSb(out owner);
+        try {
+            this.WriteSlot(sb, at);
+            return sb.ToString();
+        } finally {
+            JsonScratch.ReleaseWriteSb(owner, sb);
+        }
     }
 
     public void WriteSlot(StringBuilder sb, int at) {

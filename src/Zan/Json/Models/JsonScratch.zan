@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using Zan.Json;
 using System.Threading;
 
@@ -18,9 +19,14 @@ public class JsonScratch {
     internal const int MaxRetainedSlots = 262144;
     internal const int MaxRetainedSourceBytes = 4 * 1024 * 1024;
     internal const int MaxRetainedPairs = 131072;
+    internal const int MaxRetainedWriteBytes = 65536;
     internal bool leased;
     internal JsonScratch? next;
     internal JsonDoc? scratchDoc;
+    internal StringBuilder? writeSb;
+    internal bool writeSbLeased;
+    internal JsonOutBuffer? outBuf;
+    internal bool outBufLeased;
 
     public JsonScratch() {
         this.buf = new byte[4096 + 32];
@@ -32,6 +38,72 @@ public class JsonScratch {
         this.valPool = new string[256];
         this.next = null;
         this.scratchDoc = null;
+        this.writeSb = null;
+        this.writeSbLeased = false;
+        this.outBuf = null;
+        this.outBufLeased = false;
+    }
+
+    internal static StringBuilder RentWriteSb(out JsonScratch? owner) {
+        JsonScratch sc = JsonDoc.GetScratch();
+        if (!sc.writeSbLeased) {
+            sc.writeSbLeased = true;
+            owner = sc;
+            StringBuilder? sb = sc.writeSb;
+            if (sb == null) {
+                sb = new StringBuilder(512);
+                sc.writeSb = sb;
+            } else {
+                sb.Clear();
+            }
+            return sb;
+        }
+        owner = null;
+        return new StringBuilder(256);
+    }
+
+    internal static void ReleaseWriteSb(JsonScratch? owner, StringBuilder sb) {
+        if (owner == null) { return; }
+        if (sb.Length > JsonScratch.MaxRetainedWriteBytes) {
+            owner.writeSb = null;
+        } else {
+            sb.Clear();
+        }
+        owner.writeSbLeased = false;
+    }
+
+    internal static JsonOutBuffer RentOutBuffer(int hint, int budget, out JsonScratch? owner) {
+        JsonScratch sc = JsonDoc.GetScratch();
+        if (!sc.outBufLeased) {
+            sc.outBufLeased = true;
+            owner = sc;
+            JsonOutBuffer? existing = sc.outBuf;
+            int need = hint < 512 ? 512 : hint;
+            if (existing == null) {
+                existing = new JsonOutBuffer(need, budget);
+                sc.outBuf = existing;
+            } else {
+                if (existing.cap < need) {
+                    existing.buf = new byte[need];
+                    existing.cap = need;
+                }
+                existing.pos = 0;
+                existing.budget = budget;
+            }
+            return existing;
+        }
+        owner = null;
+        return new JsonOutBuffer(hint, budget);
+    }
+
+    internal static void ReleaseOutBuffer(JsonScratch? owner, JsonOutBuffer w) {
+        if (owner == null) { return; }
+        if (w.cap > JsonScratch.MaxRetainedWriteBytes) {
+            owner.outBuf = null;
+        } else {
+            w.pos = 0;
+        }
+        owner.outBufLeased = false;
     }
 
     public void EnsureCapacity(int len, int slotCap, int pairCap) {
