@@ -56,10 +56,316 @@ public class JsonSchemaValidator {
         return this.rootNodeId;
     }
 
-    public bool IsValid(JsonValue instance) {
-        if (this.rootNodeId < 0 || this.nodes == null) { return true; }
+    internal void Attach(CompiledSchemaNode[] compiledNodes, int rootId) {
+        this.nodes = compiledNodes;
+        this.rootNodeId = rootId;
         this.pathDepth = 0;
-        return this.CheckNode(this.rootNodeId, instance, 0, null, true);
+    }
+
+    internal void Detach() {
+        this.nodes = null;
+        this.rootNodeId = -1;
+        this.result = null;
+        this.pathDepth = 0;
+    }
+
+    public bool IsValid(JsonValue instance) {
+        return JsonSchemaValidator.CheckValidFast(this.nodes, this.rootNodeId, instance);
+    }
+
+    // 无状态零分配快速校验入口（供 JsonSchema.IsValid 与 Validate 合法快路径复用）：
+    // 不分配 JsonSchemaValidator / pathKeys / pathIdxs，不维护路径栈，遇首个违例即返回 false。
+    internal static bool CheckValidFast(CompiledSchemaNode[] nodes, int rootId, JsonValue instance) {
+        if (rootId < 0 || nodes == null) { return true; }
+        return JsonSchemaValidator.CheckNodeFast(nodes, rootId, instance, 0);
+    }
+
+    private static bool CheckNodeFast(CompiledSchemaNode[] nodes, int nodeId, JsonValue inst, int depth) {
+        if (nodeId < 0) { return true; }
+        if (depth > 64) { return false; }
+        CompiledSchemaNode node = nodes[nodeId];
+        int flags = node.flags;
+        int refHops = 0;
+        while ((flags & 2) != 0) {
+            refHops = refHops + 1;
+            if (refHops > 64) {
+                throw new JsonException("JSON Schema cyclic $ref detected");
+            }
+            if (node.refTarget < 0) { return true; }
+            node = nodes[node.refTarget];
+            flags = node.flags;
+        }
+        if (flags == 0) { return true; }
+        if ((flags & 5) != 0) { return false; }
+
+        int kind = inst != null ? inst.kind : 0;
+
+        // 1) type
+        if ((flags & 8) != 0) {
+            int ibit = 1;
+            if (kind == 5) { ibit = 4; }
+            else if (kind == 3) { ibit = 16; }
+            else if (kind == 2) {
+                if (inst.numRaw == null || inst.numRaw.Length == 0) {
+                    ibit = inst.numIsInt ? 96 : 32;
+                } else {
+                    ibit = inst.IsInt() ? 96 : 32;
+                }
+            }
+            else if (kind == 4) { ibit = 8; }
+            else if (kind == 1) { ibit = 2; }
+            if ((node.typeMask & ibit) == 0) { return false; }
+        }
+
+        // 2) enum / const
+        if ((flags & 16) != 0) {
+            bool ok = false;
+            if (node.enumStrs != null) {
+                if (kind == 3) {
+                    string sv = inst.strVal != null ? inst.strVal : "";
+                    string[] strs = node.enumStrs;
+                    int en = strs.Length;
+                    for (int i = 0; i < en; i = i + 1) {
+                        if (strs[i] == sv) { ok = true; break; }
+                    }
+                }
+            } else {
+                JsonValue[] evs = node.enumVals;
+                int en = evs.Length;
+                for (int i = 0; i < en; i = i + 1) {
+                    if (JsonEqual.DeepEquals(inst, evs[i])) { ok = true; break; }
+                }
+            }
+            if (!ok) { return false; }
+        }
+        if ((flags & 32) != 0) {
+            bool ok = node.constIsStr
+                ? (kind == 3 && (inst.strVal != null ? inst.strVal : "") == node.constStr)
+                : JsonEqual.DeepEquals(inst, node.constVal);
+            if (!ok) { return false; }
+        }
+
+        // 3) 类型专属约束
+        if (kind == 2 && (flags & 64) != 0) {
+            double v = (inst.numRaw == null || inst.numRaw.Length == 0)
+                ? (inst.numIsInt ? (double)inst.numI : inst.numD)
+                : inst.AsDouble(0.0);
+            int nm = node.numMask;
+            if (v != v || v - v != 0.0) { return false; }
+            if ((nm & 1) != 0 && v < node.minVal) { return false; }
+            if ((nm & 2) != 0 && v > node.maxVal) { return false; }
+            if ((nm & 4) != 0 && v <= node.eminVal) { return false; }
+            if ((nm & 8) != 0 && v >= node.emaxVal) { return false; }
+            if ((nm & 16) != 0 && node.multVal > 0.0) {
+                double q = v / node.multVal;
+                double frac = q - Math.Floor(q);
+                if (frac > 0.0000001 && (1.0 - frac) > 0.0000001) { return false; }
+            }
+        } else if (kind == 3 && (flags & 128) != 0) {
+            string s = inst.strVal != null ? inst.strVal : "";
+            int sm = node.strMask;
+            if ((sm & 3) != 0) {
+                int slen = s.Length;
+                bool ascii = true;
+                for (int i = 0; i < slen; i = i + 1) {
+                    if ((s[i] & 255) >= 128) { ascii = false; break; }
+                }
+                int cpLen = ascii ? slen : Encoding.CodePointCount(s);
+                if ((sm & 1) != 0 && cpLen < node.minLen) { return false; }
+                if ((sm & 2) != 0 && cpLen > node.maxLen) { return false; }
+            }
+            if ((sm & 4) != 0) {
+                bool patOk = node.compiledPattern != null ? node.compiledPattern.IsMatch(s) : Regex.IsMatch(s, node.pattern);
+                if (!patOk) { return false; }
+            }
+        } else if (kind == 5 && (flags & 512) != 0) {
+            List<string> ikeys = inst.keys;
+            List<JsonValue> ivals = inst.vals;
+            int n = ikeys != null ? ikeys.Count : 0;
+            if (node.reqKeys != null) {
+                string[] rks = node.reqKeys;
+                int rn = rks.Length;
+                Dict<string, int> kidx = inst.keyIndex;
+                for (int i = 0; i < rn; i = i + 1) {
+                    string ks = rks[i];
+                    bool has = false;
+                    if (kidx != null) {
+                        int dummy = 0;
+                        has = kidx.TryGetValue(ks, out dummy);
+                    } else if (n > 0) {
+                        if (i < n && ikeys[i] == ks) { has = true; }
+                        else {
+                            for (int j = 0; j < n; j = j + 1) {
+                                if (ikeys[j] == ks) { has = true; break; }
+                            }
+                        }
+                    }
+                    if (!has) { return false; }
+                }
+            }
+            string[] pks = node.propKeys;
+            int[] pns = node.propNodes;
+            Dictionary<string, int> pmap = node.propMap;
+            string[] patKeys = node.patKeys;
+            int addlMode = node.addlMode;
+            if (pks != null || pmap != null || patKeys != null || addlMode != 0) {
+                int pn = pks != null ? pks.Length : 0;
+                for (int i = 0; i < n; i = i + 1) {
+                    string key = ikeys[i];
+                    JsonValue val = ivals[i];
+                    bool matched = false;
+                    if (pks != null) {
+                        int subId = -1;
+                        if (i < pn && pks[i] == key) {
+                            subId = pns[i];
+                        } else {
+                            int kl = key.Length;
+                            for (int j = 0; j < pn; j = j + 1) {
+                                string pk = pks[j];
+                                if (pk.Length == kl && pk == key) { subId = pns[j]; break; }
+                            }
+                        }
+                        if (subId >= 0) {
+                            matched = true;
+                            if (!JsonSchemaValidator.CheckNodeFast(nodes, subId, val, depth + 1)) { return false; }
+                        }
+                    } else if (pmap != null) {
+                        int subId = -1;
+                        if (pmap.TryGetValue(key, out subId)) {
+                            matched = true;
+                            if (!JsonSchemaValidator.CheckNodeFast(nodes, subId, val, depth + 1)) { return false; }
+                        }
+                    }
+                    if (patKeys != null) {
+                        int patN = patKeys.Length;
+                        int[] patNodes = node.patNodes;
+                        Regex[] prs = node.patRegexes;
+                        for (int k = 0; k < patN; k = k + 1) {
+                            bool patMatch = (prs != null && prs[k] != null) ? prs[k].IsMatch(key) : Regex.IsMatch(key, patKeys[k]);
+                            if (patMatch) {
+                                matched = true;
+                                if (!JsonSchemaValidator.CheckNodeFast(nodes, patNodes[k], val, depth + 1)) { return false; }
+                            }
+                        }
+                    }
+                    if (!matched && addlMode != 0) {
+                        if (addlMode == 2) { return false; }
+                        if (addlMode == 3) {
+                            if (!JsonSchemaValidator.CheckNodeFast(nodes, node.addlNode, val, depth + 1)) { return false; }
+                        }
+                    }
+                }
+            }
+        } else if (kind == 4 && (flags & 256) != 0) {
+            if (!JsonSchemaValidator.CheckArrayNodeFast(nodes, node, inst, depth)) { return false; }
+        }
+
+        // 4) 组合关键字
+        if ((flags & 1024) != 0) {
+            if (node.allOfNodes != null) {
+                int[] arr = node.allOfNodes;
+                int n = arr.Length;
+                for (int i = 0; i < n; i = i + 1) {
+                    if (!JsonSchemaValidator.CheckNodeFast(nodes, arr[i], inst, depth + 1)) { return false; }
+                }
+            }
+            if (node.anyOfNodes != null) {
+                int[] arr = node.anyOfNodes;
+                int n = arr.Length;
+                bool ok = false;
+                for (int i = 0; i < n; i = i + 1) {
+                    if (JsonSchemaValidator.CheckNodeFast(nodes, arr[i], inst, depth + 1)) { ok = true; break; }
+                }
+                if (!ok) { return false; }
+            }
+            if (node.oneOfNodes != null) {
+                int[] arr = node.oneOfNodes;
+                int n = arr.Length;
+                int hits = 0;
+                for (int i = 0; i < n; i = i + 1) {
+                    if (JsonSchemaValidator.CheckNodeFast(nodes, arr[i], inst, depth + 1)) {
+                        hits = hits + 1;
+                        if (hits > 1) { return false; }
+                    }
+                }
+                if (hits != 1) { return false; }
+            }
+            if (node.notNode >= 0) {
+                if (JsonSchemaValidator.CheckNodeFast(nodes, node.notNode, inst, depth + 1)) { return false; }
+            }
+        }
+
+        return true;
+    }
+
+    private static bool CheckArrayNodeFast(CompiledSchemaNode[] nodes, CompiledSchemaNode node, JsonValue inst, int depth) {
+        List<JsonValue> items = inst.numArr == null ? inst.items : null;
+        int n = items != null ? items.Count : inst.Count();
+        int am = node.arrMask;
+        if ((am & 1) != 0 && n < node.minItems) { return false; }
+        if ((am & 2) != 0 && n > node.maxItems) { return false; }
+        if ((am & 4) != 0 && n > 1) {
+            if (n <= 8) {
+                for (int i = 0; i < n; i = i + 1) {
+                    JsonValue ai = items != null ? items[i] : inst.At(i);
+                    for (int k = i + 1; k < n; k = k + 1) {
+                        JsonValue ak = items != null ? items[k] : inst.At(k);
+                        if (ai.kind == 3 && ak.kind == 3) {
+                            if ((ai.strVal != null ? ai.strVal : "") == (ak.strVal != null ? ak.strVal : "")) { return false; }
+                        } else if (JsonEqual.DeepEquals(ai, ak)) { return false; }
+                    }
+                }
+            } else {
+                Dictionary<long, int> firstByHash = new Dictionary<long, int>();
+                Dictionary<long, List<int>> extraByHash = null;
+                for (int i = 0; i < n; i = i + 1) {
+                    JsonValue item = items != null ? items[i] : inst.At(i);
+                    long h = JsonSchemaValidator.HashJson(item, 0);
+                    int prevIdx = 0;
+                    if (!firstByHash.TryGetValue(h, out prevIdx)) {
+                        firstByHash[h] = i;
+                    } else {
+                        JsonValue prev = items != null ? items[prevIdx] : inst.At(prevIdx);
+                        if (JsonEqual.DeepEquals(prev, item)) { return false; }
+                        if (extraByHash == null) { extraByHash = new Dictionary<long, List<int>>(); }
+                        List<int> bucket = null;
+                        if (extraByHash.TryGetValue(h, out bucket)) {
+                            for (int b = 0; b < bucket.Count; b = b + 1) {
+                                JsonValue bv = items != null ? items[bucket[b]] : inst.At(bucket[b]);
+                                if (JsonEqual.DeepEquals(bv, item)) { return false; }
+                            }
+                            bucket.Add(i);
+                        } else {
+                            bucket = new List<int>();
+                            bucket.Add(i);
+                            extraByHash[h] = bucket;
+                        }
+                    }
+                }
+            }
+        }
+        int preCount = 0;
+        if ((am & 8) != 0) {
+            int[] pns = node.prefixNodes;
+            preCount = pns.Length;
+            int lim = preCount < n ? preCount : n;
+            for (int i = 0; i < lim; i = i + 1) {
+                if (!JsonSchemaValidator.CheckNodeFast(nodes, pns[i], items != null ? items[i] : inst.At(i), depth + 1)) { return false; }
+            }
+        }
+        if ((am & 16) != 0) {
+            int[] tns = node.tupleNodes;
+            int lim = tns.Length < n ? tns.Length : n;
+            for (int i = 0; i < lim; i = i + 1) {
+                if (!JsonSchemaValidator.CheckNodeFast(nodes, tns[i], items != null ? items[i] : inst.At(i), depth + 1)) { return false; }
+            }
+        } else if ((am & 32) != 0) {
+            int itemNode = node.itemNode;
+            for (int i = preCount; i < n; i = i + 1) {
+                if (!JsonSchemaValidator.CheckNodeFast(nodes, itemNode, items != null ? items[i] : inst.At(i), depth + 1)) { return false; }
+            }
+        }
+        return true;
     }
 
     private void CompileSchema() {
