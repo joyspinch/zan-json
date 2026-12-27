@@ -10,17 +10,17 @@ internal class CompiledSchemaNode {
     // 64=num, 128=str, 256=arr, 512=obj, 1024=comb
     public int flags;
     public int refTarget;
-    public string refStr;
+    public string? refStr;
 
     // type 7 位掩码：1=null, 2=bool, 4=obj, 8=arr, 16=str, 32=num, 64=int
     public int typeMask;
-    public string typeExpected;
+    public string? typeExpected;
 
-    public JsonValue[] enumVals;
-    public string[] enumStrs;
-    public JsonValue constVal;
+    public JsonValue[]? enumVals;
+    public string[]? enumStrs;
+    public JsonValue? constVal;
     public bool constIsStr;
-    public string constStr;
+    public string? constStr;
 
     // number 子位图：1=min, 2=max, 4=emin, 8=emax, 16=mult
     public int numMask;
@@ -34,33 +34,33 @@ internal class CompiledSchemaNode {
     public int strMask;
     public int minLen;
     public int maxLen;
-    public string pattern;
-    public Regex compiledPattern;
+    public string? pattern;
+    public Regex? compiledPattern;
 
     // array 子位图：1=minItems, 2=maxItems, 4=unique, 8=prefix, 16=tupleItems, 32=singleItem
     public int arrMask;
     public int minItems;
     public int maxItems;
-    public int[] prefixNodes;
-    public int[] tupleNodes;
+    public int[]? prefixNodes;
+    public int[]? tupleNodes;
     public int itemNode;
 
     // object：<=12 属性用扁平数组 + 顺序提示 O(1) 命中；>12 属性用 Dictionary O(1) 查表。
-    public string[] reqKeys;
-    public string[] propKeys;
-    public int[] propNodes;
-    public Dictionary<string, int> propMap;
-    public string[] patKeys;
-    public int[] patNodes;
-    public Regex[] patRegexes;
+    public string[]? reqKeys;
+    public string[]? propKeys;
+    public int[]? propNodes;
+    public Dictionary<string, int>? propMap;
+    public string[]? patKeys;
+    public int[]? patNodes;
+    public Regex[]? patRegexes;
     // additionalProperties: 0=none, 1=true, 2=false, 3=schemaNode
     public int addlMode;
     public int addlNode;
 
     // combinators
-    public int[] allOfNodes;
-    public int[] anyOfNodes;
-    public int[] oneOfNodes;
+    public int[]? allOfNodes;
+    public int[]? anyOfNodes;
+    public int[]? oneOfNodes;
     public int notNode;
 
     public CompiledSchemaNode() {

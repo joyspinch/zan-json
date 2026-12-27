@@ -19,16 +19,16 @@ namespace Zan.Json.Schema;
 //   - 字符串长度按码点数算（不是字节数）。
 public class JsonSchema {
     private static ThreadLocal<JsonSchemaValidator> tlsValidator =
-        new ThreadLocal<JsonSchemaValidator>(() => new JsonSchemaValidator((CompiledSchemaNode[])null, -1));
+        new ThreadLocal<JsonSchemaValidator>(() => new JsonSchemaValidator((CompiledSchemaNode[]?)null, -1));
 
     // schema 文档本身。
     public JsonValue root;
     // "$defs" / "definitions"（$ref 的本地解析入口）。
-    public JsonValue defs;
-    private CompiledSchemaNode[] cachedNodes;
+    public JsonValue? defs;
+    private CompiledSchemaNode[]? cachedNodes;
     private int cachedRootId;
-    private JsonValue cachedRootRef;
-    private JsonValue cachedDefsRef;
+    private JsonValue? cachedRootRef;
+    private JsonValue? cachedDefsRef;
     private long compiledFlag;
     private object compileLock;
 
@@ -59,25 +59,27 @@ public class JsonSchema {
     }
 
     // 稳态无锁获取已编译的 Schema 节点表；首次调用或外部修改 root/defs 时加锁重编译。
-    private CompiledSchemaNode[] GetCompiled(out int rootId) {
+    private CompiledSchemaNode[]? GetCompiled(out int rootId) {
         if (Atomic.Load(ref this.compiledFlag, MemoryOrder.Acquire) != 0L) {
-            CompiledSchemaNode[] fastNodes = this.cachedNodes;
+            CompiledSchemaNode[]? fastNodes = this.cachedNodes;
             if (fastNodes != null && this.cachedRootRef == this.root && this.cachedDefsRef == this.defs) {
                 rootId = this.cachedRootId;
                 return fastNodes;
             }
         }
         lock (this.compileLock) {
-            if (this.cachedNodes == null || this.cachedRootRef != this.root || this.cachedDefsRef != this.defs) {
+            CompiledSchemaNode[]? cn = this.cachedNodes;
+            if (cn == null || this.cachedRootRef != this.root || this.cachedDefsRef != this.defs) {
                 JsonSchemaValidator built = new JsonSchemaValidator(this);
-                this.cachedNodes = built.CompiledNodes();
+                cn = built.CompiledNodes();
+                this.cachedNodes = cn;
                 this.cachedRootId = built.CompiledRootId();
                 this.cachedRootRef = this.root;
                 this.cachedDefsRef = this.defs;
                 Atomic.Store(ref this.compiledFlag, 1L, MemoryOrder.Release);
             }
             rootId = this.cachedRootId;
-            return this.cachedNodes;
+            return cn;
         }
     }
 
@@ -85,7 +87,7 @@ public class JsonSchema {
     // 稳态无锁复用线程局部校验器（单趟校验，零 JsonSchemaValidator / 路径栈数组分配）。
     public JsonSchemaResult Validate(JsonValue instance) {
         int rootId = -1;
-        CompiledSchemaNode[] nodes = this.GetCompiled(out rootId);
+        CompiledSchemaNode[]? nodes = this.GetCompiled(out rootId);
         JsonSchemaValidator v = JsonSchema.tlsValidator.Value;
         v.Attach(nodes, rootId);
         try {
@@ -98,7 +100,7 @@ public class JsonSchema {
     // 只问合不合格（无锁零分配快速失败路径）。
     public bool IsValid(JsonValue instance) {
         int rootId = -1;
-        CompiledSchemaNode[] nodes = this.GetCompiled(out rootId);
+        CompiledSchemaNode[]? nodes = this.GetCompiled(out rootId);
         return JsonSchemaValidator.CheckValidFast(nodes, rootId, instance);
     }
 }

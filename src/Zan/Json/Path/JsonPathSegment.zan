@@ -25,9 +25,9 @@ internal class JsonPathSegment {
     // 预解析过滤计划（消除对每个候选元素的重复切串与字面量解析）。
     internal bool filterCompiled;
     internal bool filterValid;
-    internal List<string> filterKeys;
+    internal List<string>? filterKeys;
     internal string filterOp;
-    internal JsonValue filterRhs;
+    internal JsonValue? filterRhs;
 
     public JsonPathSegment() {
         this.kind = 0;

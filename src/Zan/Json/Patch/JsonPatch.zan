@@ -46,7 +46,7 @@ public class JsonPatch {
             } else if (op0 == 116 && name == "test") {
                 JsonValue v = op.Get("value");
                 if (v == null) { throw new JsonPatchException("test operation requires 'value'"); }
-                JsonValue cur = JsonPatch.Get(work, path);
+                JsonValue? cur = JsonPatch.Get(work, path);
                 if (cur == null || !JsonEqual.DeepEquals(cur, v)) {
                     throw new JsonPatchException("test failed at " + path);
                 }
@@ -63,26 +63,27 @@ public class JsonPatch {
     }
 
     // 流式指针导航取值（零 List<string> 分配；数组段零字符串分配）。
-    public static JsonValue Get(JsonValue doc, string pointer) {
+    public static JsonValue? Get(JsonValue doc, string pointer) {
         if (pointer == null || pointer.Length == 0) { return doc; }
         if ((pointer[0] & 255) != 47) {
             throw new ArgumentException("JSON Pointer must start with '/': " + pointer);
         }
-        JsonValue cur = doc;
+        JsonValue? cur = doc;
         int n = pointer.Length;
         int i = 1;
         while (true) {
             if (cur == null) { return null; }
+            JsonValue c = cur;
             int slash = i < n ? Buffer.IndexOf(pointer, i, n - i, (byte)47) : -1;
             int end = slash < 0 ? n : slash;
             int segLen = end - i;
-            if (cur.IsObject()) {
+            if (c.IsObject()) {
                 string key = JsonPointer.UnescapeSlice(pointer, i, segLen);
-                cur = cur.Get(key);
-            } else if (cur.IsArray()) {
+                cur = c.Get(key);
+            } else if (c.IsArray()) {
                 int idx = JsonPatch.IndexOfSlice(pointer, i, segLen);
-                if (idx < 0 || idx >= cur.Count()) { return null; }
-                cur = cur.At(idx);
+                if (idx < 0 || idx >= c.Count()) { return null; }
+                cur = c.At(idx);
             } else {
                 return null;
             }
@@ -95,10 +96,10 @@ public class JsonPatch {
     // add：对象按键写入（存在则替换），数组按下标插入，"-" 追加到末尾。
     static void Add(JsonValue doc, string pointer, JsonValue value) {
         if (pointer.Length == 0) { throw new JsonPatchException("cannot add at the document root"); }
-        JsonValue parent = null;
+        JsonValue? parent = null;
         int lastStart = 0;
         int lastLen = 0;
-        if (!JsonPatch.ParentOfSlice(doc, pointer, out parent, out lastStart, out lastLen)) {
+        if (!JsonPatch.ParentOfSlice(doc, pointer, out parent, out lastStart, out lastLen) || parent == null) {
             throw new JsonPatchException("no such path: " + pointer);
         }
         if (parent.IsObject()) {
@@ -120,10 +121,10 @@ public class JsonPatch {
 
     // remove：删掉对象键或数组元素。
     static void Remove(JsonValue doc, string pointer) {
-        JsonValue parent = null;
+        JsonValue? parent = null;
         int lastStart = 0;
         int lastLen = 0;
-        if (!JsonPatch.ParentOfSlice(doc, pointer, out parent, out lastStart, out lastLen)) {
+        if (!JsonPatch.ParentOfSlice(doc, pointer, out parent, out lastStart, out lastLen) || parent == null) {
             throw new JsonPatchException("no such path: " + pointer);
         }
         if (parent.IsObject()) {
@@ -146,10 +147,10 @@ public class JsonPatch {
 
     // replace：目标必须存在。
     static void Replace(JsonValue doc, string pointer, JsonValue value) {
-        JsonValue parent = null;
+        JsonValue? parent = null;
         int lastStart = 0;
         int lastLen = 0;
-        if (!JsonPatch.ParentOfSlice(doc, pointer, out parent, out lastStart, out lastLen)) {
+        if (!JsonPatch.ParentOfSlice(doc, pointer, out parent, out lastStart, out lastLen) || parent == null) {
             throw new JsonPatchException("no such path: " + pointer);
         }
         if (parent.IsObject()) {
@@ -185,13 +186,13 @@ public class JsonPatch {
         if (JsonPatch.StartsWithPrefixSlash(path, from)) {
             throw new JsonPatchException("cannot move a location into its own child: " + from);
         }
-        JsonValue parent = null;
+        JsonValue? parent = null;
         int lastStart = 0;
         int lastLen = 0;
-        if (!JsonPatch.ParentOfSlice(doc, from, out parent, out lastStart, out lastLen)) {
+        if (!JsonPatch.ParentOfSlice(doc, from, out parent, out lastStart, out lastLen) || parent == null) {
             throw new JsonPatchException("no such path: " + from);
         }
-        JsonValue v = null;
+        JsonValue? v = null;
         if (parent.IsObject()) {
             string last = JsonPointer.UnescapeSlice(from, lastStart, lastLen);
             v = parent.Get(last);
@@ -207,18 +208,19 @@ public class JsonPatch {
         } else {
             throw new JsonPatchException("no such path: " + from);
         }
+        if (v == null) { throw new JsonPatchException("no such path: " + from); }
         JsonPatch.Add(doc, path, v);
     }
 
     // copy：把 from 的值复制一份加到 path。
     static void Copy(JsonValue doc, string from, string path) {
-        JsonValue v = JsonPatch.Get(doc, from);
+        JsonValue? v = JsonPatch.Get(doc, from);
         if (v == null) { throw new JsonPatchException("no such path: " + from); }
         JsonPatch.Add(doc, path, v.Clone());
     }
 
     // 流式定位父节点与最后一段切片（零 List<string> 与数组末段零字符串分配）。
-    static bool ParentOfSlice(JsonValue doc, string pointer, out JsonValue parent, out int lastStart, out int lastLen) {
+    static bool ParentOfSlice(JsonValue doc, string pointer, out JsonValue? parent, out int lastStart, out int lastLen) {
         parent = null;
         lastStart = 0;
         lastLen = 0;
@@ -227,7 +229,7 @@ public class JsonPatch {
             throw new ArgumentException("JSON Pointer must start with '/': " + pointer);
         }
         int n = pointer.Length;
-        JsonValue cur = doc;
+        JsonValue? cur = doc;
         int i = 1;
         while (true) {
             int slash = i < n ? Buffer.IndexOf(pointer, i, n - i, (byte)47) : -1;
@@ -239,14 +241,15 @@ public class JsonPatch {
                 return true;
             }
             if (cur == null) { return false; }
+            JsonValue c = cur;
             int segLen = slash - i;
-            if (cur.IsObject()) {
+            if (c.IsObject()) {
                 string key = JsonPointer.UnescapeSlice(pointer, i, segLen);
-                cur = cur.Get(key);
-            } else if (cur.IsArray()) {
+                cur = c.Get(key);
+            } else if (c.IsArray()) {
                 int idx = JsonPatch.IndexOfSlice(pointer, i, segLen);
-                if (idx < 0 || idx >= cur.Count()) { return false; }
-                cur = cur.At(idx);
+                if (idx < 0 || idx >= c.Count()) { return false; }
+                cur = c.At(idx);
             } else {
                 return false;
             }

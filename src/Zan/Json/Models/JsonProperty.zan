@@ -10,7 +10,7 @@ public class JsonProperty {
 
     public JsonProperty() {
         this.key = "";
-        this.val = null;
+        this.val = JsonValue.NewNull();
     }
 
     public JsonProperty(string key, JsonValue val) {

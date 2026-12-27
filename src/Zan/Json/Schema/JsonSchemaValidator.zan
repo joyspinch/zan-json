@@ -11,15 +11,15 @@ namespace Zan.Json.Schema;
 // 递归保护：实例深度超过 64 层后不再下钻——递归 schema（树、链表）
 // 在正常深度下照常校验。
 public class JsonSchemaValidator {
-    JsonSchema schema;
-    JsonSchemaResult result;
+    JsonSchema? schema;
+    JsonSchemaResult? result;
     string[] pathKeys;
     int[] pathIdxs;
     int pathDepth;
-    List<CompiledSchemaNode> nodeList;
-    CompiledSchemaNode[] nodes;
+    List<CompiledSchemaNode>? nodeList;
+    CompiledSchemaNode[]? nodes;
     int rootNodeId;
-    Dictionary<string, int> refCache;
+    Dictionary<string, int>? refCache;
 
     public JsonSchemaValidator(JsonSchema schema) {
         this.schema = schema;
@@ -36,7 +36,7 @@ public class JsonSchemaValidator {
         }
     }
 
-    internal JsonSchemaValidator(CompiledSchemaNode[] compiledNodes, int rootId) {
+    internal JsonSchemaValidator(CompiledSchemaNode[]? compiledNodes, int rootId) {
         this.schema = null;
         this.result = null;
         this.pathKeys = new string[72];
@@ -48,7 +48,7 @@ public class JsonSchemaValidator {
         this.refCache = null;
     }
 
-    internal CompiledSchemaNode[] CompiledNodes() {
+    internal CompiledSchemaNode[]? CompiledNodes() {
         return this.nodes;
     }
 
@@ -56,7 +56,7 @@ public class JsonSchemaValidator {
         return this.rootNodeId;
     }
 
-    internal void Attach(CompiledSchemaNode[] compiledNodes, int rootId) {
+    internal void Attach(CompiledSchemaNode[]? compiledNodes, int rootId) {
         this.nodes = compiledNodes;
         this.rootNodeId = rootId;
         this.pathDepth = 0;
@@ -75,7 +75,7 @@ public class JsonSchemaValidator {
 
     // 无状态零分配快速校验入口（供 JsonSchema.IsValid 与 Validate 合法快路径复用）：
     // 不分配 JsonSchemaValidator / pathKeys / pathIdxs，不维护路径栈，遇首个违例即返回 false。
-    internal static bool CheckValidFast(CompiledSchemaNode[] nodes, int rootId, JsonValue instance) {
+    internal static bool CheckValidFast(CompiledSchemaNode[]? nodes, int rootId, JsonValue instance) {
         if (rootId < 0 || nodes == null) { return true; }
         return JsonSchemaValidator.CheckNodeFast(nodes, rootId, instance, 0);
     }
@@ -120,28 +120,31 @@ public class JsonSchemaValidator {
         // 2) enum / const
         if ((flags & 16) != 0) {
             bool ok = false;
-            if (node.enumStrs != null) {
+            string[]? strs = node.enumStrs;
+            if (strs != null) {
                 if (kind == 3) {
                     string sv = inst.strVal != null ? inst.strVal : "";
-                    string[] strs = node.enumStrs;
                     int en = strs.Length;
                     for (int i = 0; i < en; i = i + 1) {
                         if (strs[i] == sv) { ok = true; break; }
                     }
                 }
             } else {
-                JsonValue[] evs = node.enumVals;
-                int en = evs.Length;
-                for (int i = 0; i < en; i = i + 1) {
-                    if (JsonEqual.DeepEquals(inst, evs[i])) { ok = true; break; }
+                JsonValue[]? evs = node.enumVals;
+                if (evs != null) {
+                    int en = evs.Length;
+                    for (int i = 0; i < en; i = i + 1) {
+                        if (JsonEqual.DeepEquals(inst, evs[i])) { ok = true; break; }
+                    }
                 }
             }
             if (!ok) { return false; }
         }
         if ((flags & 32) != 0) {
+            JsonValue? cv = node.constVal;
             bool ok = node.constIsStr
-                ? (kind == 3 && (inst.strVal != null ? inst.strVal : "") == node.constStr)
-                : JsonEqual.DeepEquals(inst, node.constVal);
+                ? (kind == 3 && (inst.strVal != null ? inst.strVal : "") == (node.constStr ?? ""))
+                : (cv != null && JsonEqual.DeepEquals(inst, cv));
             if (!ok) { return false; }
         }
 
@@ -175,15 +178,16 @@ public class JsonSchemaValidator {
                 if ((sm & 2) != 0 && cpLen > node.maxLen) { return false; }
             }
             if ((sm & 4) != 0) {
-                bool patOk = node.compiledPattern != null ? node.compiledPattern.IsMatch(s) : Regex.IsMatch(s, node.pattern);
+                Regex? cp = node.compiledPattern;
+                bool patOk = cp != null ? cp.IsMatch(s) : Regex.IsMatch(s, node.pattern ?? "");
                 if (!patOk) { return false; }
             }
         } else if (kind == 5 && (flags & 512) != 0) {
             List<string> ikeys = inst.keys;
             List<JsonValue> ivals = inst.vals;
             int n = ikeys != null ? ikeys.Count : 0;
-            if (node.reqKeys != null) {
-                string[] rks = node.reqKeys;
+            string[]? rks = node.reqKeys;
+            if (rks != null) {
                 int rn = rks.Length;
                 Dict<string, int> kidx = inst.keyIndex;
                 for (int i = 0; i < rn; i = i + 1) {
@@ -203,10 +207,10 @@ public class JsonSchemaValidator {
                     if (!has) { return false; }
                 }
             }
-            string[] pks = node.propKeys;
-            int[] pns = node.propNodes;
-            Dictionary<string, int> pmap = node.propMap;
-            string[] patKeys = node.patKeys;
+            string[]? pks = node.propKeys;
+            int[]? pns = node.propNodes;
+            Dictionary<string, int>? pmap = node.propMap;
+            string[]? patKeys = node.patKeys;
             int addlMode = node.addlMode;
             if (pks != null || pmap != null || patKeys != null || addlMode != 0) {
                 int pn = pks != null ? pks.Length : 0;
@@ -214,7 +218,7 @@ public class JsonSchemaValidator {
                     string key = ikeys[i];
                     JsonValue val = ivals[i];
                     bool matched = false;
-                    if (pks != null) {
+                    if (pks != null && pns != null) {
                         int subId = -1;
                         if (i < pn && pks[i] == key) {
                             subId = pns[i];
@@ -238,13 +242,15 @@ public class JsonSchemaValidator {
                     }
                     if (patKeys != null) {
                         int patN = patKeys.Length;
-                        int[] patNodes = node.patNodes;
-                        Regex[] prs = node.patRegexes;
-                        for (int k = 0; k < patN; k = k + 1) {
-                            bool patMatch = (prs != null && prs[k] != null) ? prs[k].IsMatch(key) : Regex.IsMatch(key, patKeys[k]);
-                            if (patMatch) {
-                                matched = true;
-                                if (!JsonSchemaValidator.CheckNodeFast(nodes, patNodes[k], val, depth + 1)) { return false; }
+                        int[]? patNodes = node.patNodes;
+                        Regex[]? prs = node.patRegexes;
+                        if (patNodes != null) {
+                            for (int k = 0; k < patN; k = k + 1) {
+                                bool patMatch = (prs != null && prs[k] != null) ? prs[k].IsMatch(key) : Regex.IsMatch(key, patKeys[k]);
+                                if (patMatch) {
+                                    matched = true;
+                                    if (!JsonSchemaValidator.CheckNodeFast(nodes, patNodes[k], val, depth + 1)) { return false; }
+                                }
                             }
                         }
                     }
@@ -262,28 +268,28 @@ public class JsonSchemaValidator {
 
         // 4) 组合关键字
         if ((flags & 1024) != 0) {
-            if (node.allOfNodes != null) {
-                int[] arr = node.allOfNodes;
-                int n = arr.Length;
+            int[]? allOf = node.allOfNodes;
+            if (allOf != null) {
+                int n = allOf.Length;
                 for (int i = 0; i < n; i = i + 1) {
-                    if (!JsonSchemaValidator.CheckNodeFast(nodes, arr[i], inst, depth + 1)) { return false; }
+                    if (!JsonSchemaValidator.CheckNodeFast(nodes, allOf[i], inst, depth + 1)) { return false; }
                 }
             }
-            if (node.anyOfNodes != null) {
-                int[] arr = node.anyOfNodes;
-                int n = arr.Length;
+            int[]? anyOf = node.anyOfNodes;
+            if (anyOf != null) {
+                int n = anyOf.Length;
                 bool ok = false;
                 for (int i = 0; i < n; i = i + 1) {
-                    if (JsonSchemaValidator.CheckNodeFast(nodes, arr[i], inst, depth + 1)) { ok = true; break; }
+                    if (JsonSchemaValidator.CheckNodeFast(nodes, anyOf[i], inst, depth + 1)) { ok = true; break; }
                 }
                 if (!ok) { return false; }
             }
-            if (node.oneOfNodes != null) {
-                int[] arr = node.oneOfNodes;
-                int n = arr.Length;
+            int[]? oneOf = node.oneOfNodes;
+            if (oneOf != null) {
+                int n = oneOf.Length;
                 int hits = 0;
                 for (int i = 0; i < n; i = i + 1) {
-                    if (JsonSchemaValidator.CheckNodeFast(nodes, arr[i], inst, depth + 1)) {
+                    if (JsonSchemaValidator.CheckNodeFast(nodes, oneOf[i], inst, depth + 1)) {
                         hits = hits + 1;
                         if (hits > 1) { return false; }
                     }
@@ -299,7 +305,7 @@ public class JsonSchemaValidator {
     }
 
     private static bool CheckArrayNodeFast(CompiledSchemaNode[] nodes, CompiledSchemaNode node, JsonValue inst, int depth) {
-        List<JsonValue> items = inst.numArr == null ? inst.items : null;
+        List<JsonValue>? items = inst.numArr == null ? inst.items : null;
         int n = items != null ? items.Count : inst.Count();
         int am = node.arrMask;
         if ((am & 1) != 0 && n < node.minItems) { return false; }
@@ -317,7 +323,7 @@ public class JsonSchemaValidator {
                 }
             } else {
                 Dictionary<long, int> firstByHash = new Dictionary<long, int>();
-                Dictionary<long, List<int>> extraByHash = null;
+                Dictionary<long, List<int>>? extraByHash = null;
                 for (int i = 0; i < n; i = i + 1) {
                     JsonValue item = items != null ? items[i] : inst.At(i);
                     long h = JsonSchemaValidator.HashJson(item, 0);
@@ -328,15 +334,15 @@ public class JsonSchemaValidator {
                         JsonValue prev = items != null ? items[prevIdx] : inst.At(prevIdx);
                         if (JsonEqual.DeepEquals(prev, item)) { return false; }
                         if (extraByHash == null) { extraByHash = new Dictionary<long, List<int>>(); }
-                        List<int> bucket = null;
-                        if (extraByHash.TryGetValue(h, out bucket)) {
+                        if (extraByHash.ContainsKey(h)) {
+                            List<int> bucket = extraByHash[h];
                             for (int b = 0; b < bucket.Count; b = b + 1) {
                                 JsonValue bv = items != null ? items[bucket[b]] : inst.At(bucket[b]);
                                 if (JsonEqual.DeepEquals(bv, item)) { return false; }
                             }
                             bucket.Add(i);
                         } else {
-                            bucket = new List<int>();
+                            List<int> bucket = new List<int>();
                             bucket.Add(i);
                             extraByHash[h] = bucket;
                         }
@@ -346,18 +352,22 @@ public class JsonSchemaValidator {
         }
         int preCount = 0;
         if ((am & 8) != 0) {
-            int[] pns = node.prefixNodes;
-            preCount = pns.Length;
-            int lim = preCount < n ? preCount : n;
-            for (int i = 0; i < lim; i = i + 1) {
-                if (!JsonSchemaValidator.CheckNodeFast(nodes, pns[i], items != null ? items[i] : inst.At(i), depth + 1)) { return false; }
+            int[]? pns = node.prefixNodes;
+            if (pns != null) {
+                preCount = pns.Length;
+                int lim = preCount < n ? preCount : n;
+                for (int i = 0; i < lim; i = i + 1) {
+                    if (!JsonSchemaValidator.CheckNodeFast(nodes, pns[i], items != null ? items[i] : inst.At(i), depth + 1)) { return false; }
+                }
             }
         }
         if ((am & 16) != 0) {
-            int[] tns = node.tupleNodes;
-            int lim = tns.Length < n ? tns.Length : n;
-            for (int i = 0; i < lim; i = i + 1) {
-                if (!JsonSchemaValidator.CheckNodeFast(nodes, tns[i], items != null ? items[i] : inst.At(i), depth + 1)) { return false; }
+            int[]? tns = node.tupleNodes;
+            if (tns != null) {
+                int lim = tns.Length < n ? tns.Length : n;
+                for (int i = 0; i < lim; i = i + 1) {
+                    if (!JsonSchemaValidator.CheckNodeFast(nodes, tns[i], items != null ? items[i] : inst.At(i), depth + 1)) { return false; }
+                }
             }
         } else if ((am & 32) != 0) {
             int itemNode = node.itemNode;
@@ -369,14 +379,18 @@ public class JsonSchemaValidator {
     }
 
     private void CompileSchema() {
-        this.nodeList = new List<CompiledSchemaNode>();
-        this.refCache = new Dictionary<string, int>();
+        JsonSchema? s = this.schema;
+        if (s == null) { return; }
+        List<CompiledSchemaNode> nl = new List<CompiledSchemaNode>();
+        Dictionary<string, int> rc = new Dictionary<string, int>();
+        this.nodeList = nl;
+        this.refCache = rc;
         int rootId = this.AllocNode();
-        this.refCache["#"] = rootId;
-        this.CompileInto(rootId, this.schema.root, 0);
-        int n = this.nodeList.Count;
+        rc["#"] = rootId;
+        this.CompileInto(rootId, s.root, 0);
+        int n = nl.Count;
         CompiledSchemaNode[] arr = new CompiledSchemaNode[n];
-        for (int i = 0; i < n; i = i + 1) { arr[i] = this.nodeList[i]; }
+        for (int i = 0; i < n; i = i + 1) { arr[i] = nl[i]; }
         this.nodes = arr;
         this.rootNodeId = rootId;
         this.nodeList = null;
@@ -384,8 +398,10 @@ public class JsonSchemaValidator {
     }
 
     private int AllocNode() {
-        int id = this.nodeList.Count;
-        this.nodeList.Add(new CompiledSchemaNode());
+        List<CompiledSchemaNode>? nl = this.nodeList;
+        if (nl == null) { return -1; }
+        int id = nl.Count;
+        nl.Add(new CompiledSchemaNode());
         return id;
     }
 
@@ -421,7 +437,10 @@ public class JsonSchemaValidator {
 
     private void CompileInto(int id, JsonValue sch, int depth) {
         if (depth > 128) { throw new JsonException("JSON Schema nesting depth exceeds 128"); }
-        CompiledSchemaNode node = this.nodeList[id];
+        List<CompiledSchemaNode>? nl = this.nodeList;
+        Dictionary<string, int>? rc = this.refCache;
+        if (nl == null || id < 0) { return; }
+        CompiledSchemaNode node = nl[id];
         if (sch == null) { return; }
         if (sch.kind == 1) {
             if (!sch.boolVal) { node.flags = 1; }
@@ -437,15 +456,15 @@ public class JsonSchemaValidator {
                 if (refv != null && refv.kind == 3) {
                     string refStr = refv.strVal != null ? refv.strVal : "";
                     int existing = -1;
-                    if (this.refCache.TryGetValue(refStr, out existing)) {
+                    if (rc != null && rc.TryGetValue(refStr, out existing)) {
                         node.flags = 2;
                         node.refTarget = existing;
                         return;
                     }
-                    JsonValue target = this.ResolveRef(refStr);
+                    JsonValue? target = this.ResolveRef(refStr);
                     if (target != null) {
                         int tid = this.AllocNode();
-                        this.refCache[refStr] = tid;
+                        if (rc != null) { rc[refStr] = tid; }
                         this.CompileInto(tid, target, depth + 1);
                         node.flags = 2;
                         node.refTarget = tid;
@@ -688,11 +707,12 @@ public class JsonSchemaValidator {
     }
 
     public JsonSchemaResult Validate(JsonValue instance) {
-        this.result = new JsonSchemaResult();
-        if (this.rootNodeId < 0 || this.nodes == null) { return this.result; }
+        JsonSchemaResult res = new JsonSchemaResult();
+        this.result = res;
+        if (this.rootNodeId < 0 || this.nodes == null) { return res; }
         this.pathDepth = 0;
-        this.CheckNode(this.rootNodeId, instance, 0, this.result.errors, false);
-        return this.result;
+        this.CheckNode(this.rootNodeId, instance, 0, res.errors, false);
+        return res;
     }
 
     string BuildCurrentPath() {
@@ -708,7 +728,7 @@ public class JsonSchemaValidator {
         return sb.ToString();
     }
 
-    void Fail(List<JsonSchemaError> sink, string keyword, string message) {
+    void Fail(List<JsonSchemaError>? sink, string keyword, string message) {
         if (sink != null) {
             sink.Add(new JsonSchemaError(this.BuildCurrentPath(), keyword, message));
         }
@@ -726,13 +746,15 @@ public class JsonSchemaValidator {
 
     // 自包含热路径校验：直读 JsonValue.kind/numI/numD/strVal/keys/vals/items，
     // 消除跨单元方法调用、无错路径零分配。超深嵌套/循环 $ref 严格失败闭环，不放行未校验子树。
-    bool CheckNode(int nodeId, JsonValue inst, int depth, List<JsonSchemaError> sink, bool fastFail) {
+    bool CheckNode(int nodeId, JsonValue inst, int depth, List<JsonSchemaError>? sink, bool fastFail) {
         if (nodeId < 0) { return true; }
         if (depth > 64) {
             if (!fastFail) { this.Fail(sink, "maxDepth", "validation nesting depth exceeds 64"); }
             return false;
         }
-        CompiledSchemaNode node = this.nodes[nodeId];
+        CompiledSchemaNode[]? curNodes = this.nodes;
+        if (curNodes == null) { return true; }
+        CompiledSchemaNode node = curNodes[nodeId];
         int flags = node.flags;
         int refHops = 0;
         while ((flags & 2) != 0) {
@@ -741,7 +763,7 @@ public class JsonSchemaValidator {
                 throw new JsonException("JSON Schema cyclic $ref detected");
             }
             if (node.refTarget < 0) { return true; }
-            node = this.nodes[node.refTarget];
+            node = curNodes[node.refTarget];
             flags = node.flags;
         }
         if (flags == 0) { return true; }
@@ -751,7 +773,7 @@ public class JsonSchemaValidator {
             return false;
         }
         if ((flags & 4) != 0) {
-            if (!fastFail) { this.Fail(sink, "$ref", "unresolved $ref: " + node.refStr); }
+            if (!fastFail) { this.Fail(sink, "$ref", "unresolved $ref: " + (node.refStr ?? "")); }
             return false;
         }
 
@@ -782,20 +804,22 @@ public class JsonSchemaValidator {
         // 2) enum / const
         if ((flags & 16) != 0) {
             bool ok = false;
-            if (node.enumStrs != null) {
+            string[]? strs = node.enumStrs;
+            if (strs != null) {
                 if (kind == 3) {
                     string sv = inst.strVal != null ? inst.strVal : "";
-                    string[] strs = node.enumStrs;
                     int en = strs.Length;
                     for (int i = 0; i < en; i = i + 1) {
                         if (strs[i] == sv) { ok = true; break; }
                     }
                 }
             } else {
-                JsonValue[] evs = node.enumVals;
-                int en = evs.Length;
-                for (int i = 0; i < en; i = i + 1) {
-                    if (JsonEqual.DeepEquals(inst, evs[i])) { ok = true; break; }
+                JsonValue[]? evs = node.enumVals;
+                if (evs != null) {
+                    int en = evs.Length;
+                    for (int i = 0; i < en; i = i + 1) {
+                        if (JsonEqual.DeepEquals(inst, evs[i])) { ok = true; break; }
+                    }
                 }
             }
             if (!ok) {
@@ -807,9 +831,10 @@ public class JsonSchemaValidator {
         if ((flags & 32) != 0) {
             bool ok = false;
             if (node.constIsStr) {
-                ok = kind == 3 && (inst.strVal != null ? inst.strVal : "") == node.constStr;
+                ok = kind == 3 && (inst.strVal != null ? inst.strVal : "") == (node.constStr ?? "");
             } else {
-                ok = JsonEqual.DeepEquals(inst, node.constVal);
+                JsonValue? cv = node.constVal;
+                ok = cv != null && JsonEqual.DeepEquals(inst, cv);
             }
             if (!ok) {
                 if (fastFail) { return false; }
@@ -881,7 +906,8 @@ public class JsonSchemaValidator {
                 }
             }
             if ((sm & 4) != 0) {
-                bool patOk = node.compiledPattern != null ? node.compiledPattern.IsMatch(s) : Regex.IsMatch(s, node.pattern);
+                Regex? cp = node.compiledPattern;
+                bool patOk = cp != null ? cp.IsMatch(s) : Regex.IsMatch(s, node.pattern ?? "");
                 if (!patOk) {
                     if (fastFail) { return false; }
                     valid = false;
@@ -893,8 +919,8 @@ public class JsonSchemaValidator {
             List<string> ikeys = inst.keys;
             List<JsonValue> ivals = inst.vals;
             int n = ikeys != null ? ikeys.Count : 0;
-            if (node.reqKeys != null) {
-                string[] rks = node.reqKeys;
+            string[]? rks = node.reqKeys;
+            if (rks != null) {
                 int rn = rks.Length;
                 Dict<string, int> kidx = inst.keyIndex;
                 for (int i = 0; i < rn; i = i + 1) {
@@ -918,10 +944,10 @@ public class JsonSchemaValidator {
                     }
                 }
             }
-            string[] pks = node.propKeys;
-            int[] pns = node.propNodes;
-            Dictionary<string, int> pmap = node.propMap;
-            string[] patKeys = node.patKeys;
+            string[]? pks = node.propKeys;
+            int[]? pns = node.propNodes;
+            Dictionary<string, int>? pmap = node.propMap;
+            string[]? patKeys = node.patKeys;
             int addlMode = node.addlMode;
             if (pks != null || pmap != null || patKeys != null || addlMode != 0) {
                 int pn = pks != null ? pks.Length : 0;
@@ -929,7 +955,7 @@ public class JsonSchemaValidator {
                     string key = ikeys[i];
                     JsonValue val = ivals[i];
                     bool matched = false;
-                    if (pks != null) {
+                    if (pks != null && pns != null) {
                         int subId = -1;
                         if (i < pn && pks[i] == key) {
                             subId = pns[i];
@@ -971,21 +997,23 @@ public class JsonSchemaValidator {
                     }
                     if (patKeys != null) {
                         int patN = patKeys.Length;
-                        int[] patNodes = node.patNodes;
-                        Regex[] prs = node.patRegexes;
-                        for (int k = 0; k < patN; k = k + 1) {
-                            bool patMatch = (prs != null && prs[k] != null) ? prs[k].IsMatch(key) : Regex.IsMatch(key, patKeys[k]);
-                            if (patMatch) {
-                                matched = true;
-                                int pd = this.pathDepth;
-                                this.pathKeys[pd] = key;
-                                this.pathIdxs[pd] = -1;
-                                this.pathDepth = pd + 1;
-                                bool ok = this.CheckNode(patNodes[k], val, depth + 1, sink, fastFail);
-                                this.pathDepth = pd;
-                                if (!ok) {
-                                    if (fastFail) { return false; }
-                                    valid = false;
+                        int[]? patNodes = node.patNodes;
+                        Regex[]? prs = node.patRegexes;
+                        if (patNodes != null) {
+                            for (int k = 0; k < patN; k = k + 1) {
+                                bool patMatch = (prs != null && prs[k] != null) ? prs[k].IsMatch(key) : Regex.IsMatch(key, patKeys[k]);
+                                if (patMatch) {
+                                    matched = true;
+                                    int pd = this.pathDepth;
+                                    this.pathKeys[pd] = key;
+                                    this.pathIdxs[pd] = -1;
+                                    this.pathDepth = pd + 1;
+                                    bool ok = this.CheckNode(patNodes[k], val, depth + 1, sink, fastFail);
+                                    this.pathDepth = pd;
+                                    if (!ok) {
+                                        if (fastFail) { return false; }
+                                        valid = false;
+                                    }
                                 }
                             }
                         }
@@ -1020,22 +1048,22 @@ public class JsonSchemaValidator {
 
         // 4) 组合关键字
         if ((flags & 1024) != 0) {
-            if (node.allOfNodes != null) {
-                int[] arr = node.allOfNodes;
-                int n = arr.Length;
+            int[]? allOf = node.allOfNodes;
+            if (allOf != null) {
+                int n = allOf.Length;
                 for (int i = 0; i < n; i = i + 1) {
-                    if (!this.CheckNode(arr[i], inst, depth + 1, sink, fastFail)) {
+                    if (!this.CheckNode(allOf[i], inst, depth + 1, sink, fastFail)) {
                         if (fastFail) { return false; }
                         valid = false;
                     }
                 }
             }
-            if (node.anyOfNodes != null) {
-                int[] arr = node.anyOfNodes;
-                int n = arr.Length;
+            int[]? anyOf = node.anyOfNodes;
+            if (anyOf != null) {
+                int n = anyOf.Length;
                 bool ok = false;
                 for (int i = 0; i < n; i = i + 1) {
-                    if (this.CheckNode(arr[i], inst, depth + 1, null, true)) { ok = true; break; }
+                    if (this.CheckNode(anyOf[i], inst, depth + 1, null, true)) { ok = true; break; }
                 }
                 if (!ok) {
                     if (fastFail) { return false; }
@@ -1043,12 +1071,12 @@ public class JsonSchemaValidator {
                     this.Fail(sink, "anyOf", "value does not match any schema in anyOf");
                 }
             }
-            if (node.oneOfNodes != null) {
-                int[] arr = node.oneOfNodes;
-                int n = arr.Length;
+            int[]? oneOf = node.oneOfNodes;
+            if (oneOf != null) {
+                int n = oneOf.Length;
                 int hits = 0;
                 for (int i = 0; i < n; i = i + 1) {
-                    if (this.CheckNode(arr[i], inst, depth + 1, null, true)) {
+                    if (this.CheckNode(oneOf[i], inst, depth + 1, null, true)) {
                         hits = hits + 1;
                         if (fastFail && hits > 1) { return false; }
                     }
@@ -1116,9 +1144,9 @@ public class JsonSchemaValidator {
         return 0L;
     }
 
-    bool CheckArrayNode(CompiledSchemaNode node, JsonValue inst, int depth, List<JsonSchemaError> sink, bool fastFail) {
+    bool CheckArrayNode(CompiledSchemaNode node, JsonValue inst, int depth, List<JsonSchemaError>? sink, bool fastFail) {
         bool valid = true;
-        List<JsonValue> items = inst.numArr == null ? inst.items : null;
+        List<JsonValue>? items = inst.numArr == null ? inst.items : null;
         int n = items != null ? items.Count : inst.Count();
         int am = node.arrMask;
         if ((am & 1) != 0 && n < node.minItems) {
@@ -1146,7 +1174,7 @@ public class JsonSchemaValidator {
                 }
             } else {
                 Dictionary<long, int> firstByHash = new Dictionary<long, int>();
-                Dictionary<long, List<int>> extraByHash = null;
+                Dictionary<long, List<int>>? extraByHash = null;
                 for (int i = 0; i < n; i = i + 1) {
                     JsonValue item = items != null ? items[i] : inst.At(i);
                     long h = JsonSchemaValidator.HashJson(item, 0);
@@ -1157,8 +1185,8 @@ public class JsonSchemaValidator {
                         JsonValue prev = items != null ? items[prevIdx] : inst.At(prevIdx);
                         if (JsonEqual.DeepEquals(prev, item)) { dup = true; break; }
                         if (extraByHash == null) { extraByHash = new Dictionary<long, List<int>>(); }
-                        List<int> bucket = null;
-                        if (extraByHash.TryGetValue(h, out bucket)) {
+                        if (extraByHash.ContainsKey(h)) {
+                            List<int> bucket = extraByHash[h];
                             for (int b = 0; b < bucket.Count; b = b + 1) {
                                 JsonValue bv = items != null ? items[bucket[b]] : inst.At(bucket[b]);
                                 if (JsonEqual.DeepEquals(bv, item)) { dup = true; break; }
@@ -1166,7 +1194,7 @@ public class JsonSchemaValidator {
                             if (dup) { break; }
                             bucket.Add(i);
                         } else {
-                            bucket = new List<int>();
+                            List<int> bucket = new List<int>();
                             bucket.Add(i);
                             extraByHash[h] = bucket;
                         }
@@ -1181,35 +1209,39 @@ public class JsonSchemaValidator {
         }
         int preCount = 0;
         if ((am & 8) != 0) {
-            int[] pns = node.prefixNodes;
-            preCount = pns.Length;
-            int lim = preCount < n ? preCount : n;
-            for (int i = 0; i < lim; i = i + 1) {
-                int pd = this.pathDepth;
-                this.pathKeys[pd] = "";
-                this.pathIdxs[pd] = i;
-                this.pathDepth = pd + 1;
-                bool ok = this.CheckNode(pns[i], items != null ? items[i] : inst.At(i), depth + 1, sink, fastFail);
-                this.pathDepth = pd;
-                if (!ok) {
-                    if (fastFail) { return false; }
-                    valid = false;
+            int[]? pns = node.prefixNodes;
+            if (pns != null) {
+                preCount = pns.Length;
+                int lim = preCount < n ? preCount : n;
+                for (int i = 0; i < lim; i = i + 1) {
+                    int pd = this.pathDepth;
+                    this.pathKeys[pd] = "";
+                    this.pathIdxs[pd] = i;
+                    this.pathDepth = pd + 1;
+                    bool ok = this.CheckNode(pns[i], items != null ? items[i] : inst.At(i), depth + 1, sink, fastFail);
+                    this.pathDepth = pd;
+                    if (!ok) {
+                        if (fastFail) { return false; }
+                        valid = false;
+                    }
                 }
             }
         }
         if ((am & 16) != 0) {
-            int[] tns = node.tupleNodes;
-            int lim = tns.Length < n ? tns.Length : n;
-            for (int i = 0; i < lim; i = i + 1) {
-                int pd = this.pathDepth;
-                this.pathKeys[pd] = "";
-                this.pathIdxs[pd] = i;
-                this.pathDepth = pd + 1;
-                bool ok = this.CheckNode(tns[i], items != null ? items[i] : inst.At(i), depth + 1, sink, fastFail);
-                this.pathDepth = pd;
-                if (!ok) {
-                    if (fastFail) { return false; }
-                    valid = false;
+            int[]? tns = node.tupleNodes;
+            if (tns != null) {
+                int lim = tns.Length < n ? tns.Length : n;
+                for (int i = 0; i < lim; i = i + 1) {
+                    int pd = this.pathDepth;
+                    this.pathKeys[pd] = "";
+                    this.pathIdxs[pd] = i;
+                    this.pathDepth = pd + 1;
+                    bool ok = this.CheckNode(tns[i], items != null ? items[i] : inst.At(i), depth + 1, sink, fastFail);
+                    this.pathDepth = pd;
+                    if (!ok) {
+                        if (fastFail) { return false; }
+                        valid = false;
+                    }
                 }
             }
         } else if ((am & 32) != 0) {
@@ -1230,22 +1262,24 @@ public class JsonSchemaValidator {
         return valid;
     }
 
-    JsonValue ResolveRef(string refText) {
-        if (refText == null || refText.Length == 0) { return null; }
+    JsonValue? ResolveRef(string refText) {
+        JsonSchema? s = this.schema;
+        if (s == null || refText == null || refText.Length == 0) { return null; }
         if ((refText[0] & 255) != 35) { return null; }
         string frag = refText.Substring(1);
-        if (frag.Length == 0) { return this.schema.root; }
+        if (frag.Length == 0) { return s.root; }
         if ((frag[0] & 255) != 47) { return null; }
         List<string> parts = JsonPointer.Split(frag);
-        JsonValue cur = this.schema.root;
+        JsonValue? cur = s.root;
         for (int i = 0; i < parts.Count; i = i + 1) {
             if (cur == null) { return null; }
-            if (cur.kind == 5) {
-                cur = cur.Get(parts[i]);
-            } else if (cur.kind == 4) {
+            JsonValue c = cur;
+            if (c.kind == 5) {
+                cur = c.Get(parts[i]);
+            } else if (c.kind == 4) {
                 int idx = JsonSchemaValidator.IndexOf(parts[i]);
-                if (idx < 0 || idx >= cur.Count()) { return null; }
-                cur = cur.At(idx);
+                if (idx < 0 || idx >= c.Count()) { return null; }
+                cur = c.At(idx);
             } else {
                 return null;
             }

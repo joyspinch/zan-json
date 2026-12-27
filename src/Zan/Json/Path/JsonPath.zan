@@ -70,7 +70,7 @@ public class JsonPath {
         int n = path.Length;
         nint pp = (nint)path;
         if (Buffer.IndexOf(path, 0, n, (byte)44) < 0) {
-            JsonValue v = JsonPath.EvalFirstSingle(root, path, pp, 0, n);
+            JsonValue? v = JsonPath.EvalFirstSingle(root, path, pp, 0, n);
             return v != null ? v : dflt;
         }
         List<JsonValue> hits = JsonPath.Query(root, path);
@@ -103,7 +103,7 @@ public class JsonPath {
 
     // 窥视剩余文本是否恰好只剩一段 `.name`（非 `..`、非 `.*`），用于融合扇出末段免中间 List 分配。
     static bool TryPeekFinalChild(string src, int pos, int end, out string keyOut) {
-        keyOut = null;
+        keyOut = "";
         if (pos >= end || (src[pos] & 255) != 46) { return false; }
         int p = pos + 1;
         if (p >= end || (src[p] & 255) == 46) { return false; }
@@ -121,13 +121,13 @@ public class JsonPath {
     }
 
     // 单选择器首命中快路径：沿标量链零 List 分配，末段过滤/通配/切片直接短路返回首命中。
-    static JsonValue EvalFirstSingle(JsonValue root, string src, nint pp, int start, int end) {
+    static JsonValue? EvalFirstSingle(JsonValue root, string src, nint pp, int start, int end) {
         int s = JsonPath.SkipTrimLeft(src, start, end);
         int e = JsonPath.SkipTrimRight(src, s, end);
         if (s >= e) { return null; }
         int pos = s;
         if ((src[pos] & 255) == 36) { pos = pos + 1; }
-        JsonValue cur = root;
+        JsonValue? cur = root;
         while (true) {
             pos = JsonPath.SkipWs(src, pos, e);
             if (pos >= e) { return cur; }
@@ -153,8 +153,9 @@ public class JsonPath {
                     int afterW = JsonPath.SkipWs(src, pos, e);
                     if (afterW >= e) {
                         if (cur == null) { return null; }
-                        if (cur.IsArray()) { return cur.Count() > 0 ? cur.At(0) : null; }
-                        if (cur.IsObject()) { return cur.Count() > 0 ? cur.ValAt(0) : null; }
+                        JsonValue cn = cur;
+                        if (cn.IsArray()) { return cn.Count() > 0 ? cn.At(0) : null; }
+                        if (cn.IsObject()) { return cn.Count() > 0 ? cn.ValAt(0) : null; }
                         return null;
                     }
                     List<JsonValue> tmp = new List<JsonValue>();
@@ -162,8 +163,9 @@ public class JsonPath {
                     return tmp.Count > 0 ? tmp[0] : null;
                 }
                 if (cur != null) {
-                    if (cur.IsObject()) {
-                        cur = cur.Get(src.Substring(ns, nlen));
+                    JsonValue cn = cur;
+                    if (cn.IsObject()) {
+                        cur = cn.Get(src.Substring(ns, nlen));
                     } else {
                         cur = null;
                     }
@@ -183,8 +185,9 @@ public class JsonPath {
                     }
                     if (JsonPath.SkipWs(src, afterStar + 1, e) >= e) {
                         if (cur == null) { return null; }
-                        if (cur.IsArray()) { return cur.Count() > 0 ? cur.At(0) : null; }
-                        if (cur.IsObject()) { return cur.Count() > 0 ? cur.ValAt(0) : null; }
+                        JsonValue cn = cur;
+                        if (cn.IsArray()) { return cn.Count() > 0 ? cn.At(0) : null; }
+                        if (cn.IsObject()) { return cn.Count() > 0 ? cn.ValAt(0) : null; }
                         return null;
                     }
                     List<JsonValue> tmp = new List<JsonValue>();
@@ -196,14 +199,16 @@ public class JsonPath {
                     if (close < 0) { throw new ArgumentException("unterminated JSONPath filter"); }
                     if (JsonPath.SkipWs(src, close + 1, e) >= e) {
                         // 末段过滤早停短路：找到首个命中元素立即返回，零 List 分配。
-                        if (cur == null || (!cur.IsArray() && !cur.IsObject())) { return null; }
+                        if (cur == null) { return null; }
+                        JsonValue cn = cur;
+                        if (!cn.IsArray() && !cn.IsObject()) { return null; }
                         int fs = JsonPath.SkipTrimLeft(src, bpos + 1, close);
                         int fe = JsonPath.SkipTrimRight(src, fs, close);
                         if (fe - fs >= 2 && (src[fs] & 255) == 40 && (src[fe - 1] & 255) == 41) {
                             fs = JsonPath.SkipTrimLeft(src, fs + 1, fe - 1);
                             fe = JsonPath.SkipTrimRight(src, fs, fe - 1);
                         }
-                        return JsonPath.FindFirstFilterMatch(cur, src, pp, fs, fe);
+                        return JsonPath.FindFirstFilterMatch(cn, src, pp, fs, fe);
                     }
                     List<JsonValue> tmp = new List<JsonValue>();
                     JsonPath.EvalSelector(root, src, pp, start, end, tmp);
@@ -217,8 +222,9 @@ public class JsonPath {
                         throw new ArgumentException("expected '93' in JSONPath at " + Convert.ToString(after - s));
                     }
                     if (cur != null) {
-                        if (cur.IsObject()) {
-                            cur = cur.Get(JsonPath.UnescapeBracketKey(src, bpos + 1, qEnd));
+                        JsonValue cn = cur;
+                        if (cn.IsObject()) {
+                            cur = cn.Get(JsonPath.UnescapeBracketKey(src, bpos + 1, qEnd));
                         } else {
                             cur = null;
                         }
@@ -238,18 +244,20 @@ public class JsonPath {
                 int idx = 0;
                 if (JsonPath.TryIndexSlice(src, bs, be, out idx)) {
                     if (cur != null) {
-                        if (cur.IsArray()) {
-                            int arrN = cur.Count();
+                        JsonValue cn = cur;
+                        if (cn.IsArray()) {
+                            int arrN = cn.Count();
                             int ri = idx < 0 ? arrN + idx : idx;
-                            cur = (ri >= 0 && ri < arrN) ? cur.At(ri) : null;
+                            cur = (ri >= 0 && ri < arrN) ? cn.At(ri) : null;
                         } else {
                             cur = null;
                         }
                     }
                 } else {
                     if (cur != null) {
-                        if (cur.IsObject()) {
-                            cur = cur.Get(src.Substring(bs, be - bs));
+                        JsonValue cn = cur;
+                        if (cn.IsObject()) {
+                            cur = cn.Get(src.Substring(bs, be - bs));
                         } else {
                             cur = null;
                         }
@@ -274,10 +282,10 @@ public class JsonPath {
         int pos = s;
         if ((src[pos] & 255) == 36) { pos = pos + 1; }
 
-        JsonValue single = root;
+        JsonValue? single = root;
         bool hasSingle = (root != null);
-        List<JsonValue> cur = null;
-        List<JsonValue> scratch = null;
+        List<JsonValue>? cur = null;
+        List<JsonValue>? scratch = null;
 
         while (true) {
             pos = JsonPath.SkipWs(src, pos, e);
@@ -299,14 +307,15 @@ public class JsonPath {
                     bool isWild = (nlen == 0) || (nlen == 1 && (src[ns] & 255) == 42);
                     int nextPos = JsonPath.SkipWs(src, pos, e);
                     bool isLast = (nextPos >= e);
-                    if (hasSingle) {
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
                         List<JsonValue> dst = isLast ? out2 : (scratch != null ? scratch : new List<JsonValue>());
                         if (!isLast) { dst.Clear(); }
                         int visits = 0;
                         if (isWild) {
-                            JsonPath.CollectRecursiveAll(single, dst, 0, ref visits);
+                            JsonPath.CollectRecursiveAll(sn, dst, 0, ref visits);
                         } else {
-                            JsonPath.CollectRecursiveKey(single, src.Substring(ns, nlen), dst, 0, ref visits);
+                            JsonPath.CollectRecursiveKey(sn, src.Substring(ns, nlen), dst, 0, ref visits);
                         }
                         hasSingle = false;
                         single = null;
@@ -349,15 +358,16 @@ public class JsonPath {
                 int nextPos2 = JsonPath.SkipWs(src, pos, e);
                 bool isLast2 = (nextPos2 >= e);
                 if (klen == 1 && (src[ks] & 255) == 42) {
-                    if (hasSingle) {
-                        string finalChild = null;
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
+                        string finalChild = "";
                         if (!isLast2 && JsonPath.TryPeekFinalChild(src, nextPos2, e, out finalChild)) {
-                            JsonPath.CollectWildcardChild(single, finalChild, out2);
+                            JsonPath.CollectWildcardChild(sn, finalChild, out2);
                             return;
                         }
                         List<JsonValue> dst = isLast2 ? out2 : (scratch != null ? scratch : new List<JsonValue>());
                         if (!isLast2) { dst.Clear(); }
-                        JsonPath.CollectWildcard(single, dst);
+                        JsonPath.CollectWildcard(sn, dst);
                         hasSingle = false;
                         single = null;
                         if (isLast2) { return; }
@@ -374,9 +384,10 @@ public class JsonPath {
                         cur = dst;
                     }
                 } else {
-                    if (hasSingle) {
-                        if (single.IsObject()) {
-                            single = single.Get(src.Substring(ks, klen));
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
+                        if (sn.IsObject()) {
+                            single = sn.Get(src.Substring(ks, klen));
                             if (single == null) { hasSingle = false; }
                         } else {
                             single = null;
@@ -412,15 +423,16 @@ public class JsonPath {
                     pos = pos + 1;
                     int nextPos = JsonPath.SkipWs(src, pos, e);
                     bool isLast = (nextPos >= e);
-                    if (hasSingle) {
-                        string finalChild = null;
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
+                        string finalChild = "";
                         if (!isLast && JsonPath.TryPeekFinalChild(src, nextPos, e, out finalChild)) {
-                            JsonPath.CollectWildcardChild(single, finalChild, out2);
+                            JsonPath.CollectWildcardChild(sn, finalChild, out2);
                             return;
                         }
                         List<JsonValue> dst = isLast ? out2 : (scratch != null ? scratch : new List<JsonValue>());
                         if (!isLast) { dst.Clear(); }
-                        JsonPath.CollectWildcard(single, dst);
+                        JsonPath.CollectWildcard(sn, dst);
                         hasSingle = false;
                         single = null;
                         if (isLast) { return; }
@@ -453,15 +465,16 @@ public class JsonPath {
                     pos = close + 1;
                     int nextPos = JsonPath.SkipWs(src, pos, e);
                     bool isLast = (nextPos >= e);
-                    if (hasSingle) {
-                        string finalChild = null;
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
+                        string finalChild = "";
                         if (!isLast && JsonPath.TryPeekFinalChild(src, nextPos, e, out finalChild)) {
-                            JsonPath.ApplyFilterSingleChild(single, src, pp, fs, fe, finalChild, out2);
+                            JsonPath.ApplyFilterSingleChild(sn, src, pp, fs, fe, finalChild, out2);
                             return;
                         }
                         List<JsonValue> dst = isLast ? out2 : (scratch != null ? scratch : new List<JsonValue>());
                         if (!isLast) { dst.Clear(); }
-                        JsonPath.ApplyFilterSingle(single, src, pp, fs, fe, dst);
+                        JsonPath.ApplyFilterSingle(sn, src, pp, fs, fe, dst);
                         hasSingle = false;
                         single = null;
                         if (isLast) { return; }
@@ -491,9 +504,10 @@ public class JsonPath {
                     pos = after + 1;
                     int nextPos = JsonPath.SkipWs(src, pos, e);
                     bool isLast = (nextPos >= e);
-                    if (hasSingle) {
-                        if (single.IsObject()) {
-                            single = single.Get(JsonPath.UnescapeBracketKey(src, ks, qEnd));
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
+                        if (sn.IsObject()) {
+                            single = sn.Get(JsonPath.UnescapeBracketKey(src, ks, qEnd));
                             if (single == null) { hasSingle = false; }
                         } else {
                             single = null;
@@ -528,17 +542,18 @@ public class JsonPath {
                     bool hasTo = false;
                     int sStep = 1;
                     JsonPath.ParseSliceBounds(src, pp, bs, be, colon1, out sFrom, out sTo, out hasTo, out sStep);
-                    if (hasSingle) {
-                        string finalChild = null;
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
+                        string finalChild = "";
                         if (!isLast3 && JsonPath.TryPeekFinalChild(src, nextPos3, e, out finalChild)) {
-                            if (single.IsArray()) {
-                                JsonPath.CollectSliceRawChild(single, sFrom, sTo, hasTo, sStep, finalChild, out2);
+                            if (sn.IsArray()) {
+                                JsonPath.CollectSliceRawChild(sn, sFrom, sTo, hasTo, sStep, finalChild, out2);
                             }
                             return;
                         }
                         List<JsonValue> dst = isLast3 ? out2 : (scratch != null ? scratch : new List<JsonValue>());
                         if (!isLast3) { dst.Clear(); }
-                        if (single.IsArray()) { JsonPath.CollectSliceRaw(single, sFrom, sTo, hasTo, sStep, dst); }
+                        if (sn.IsArray()) { JsonPath.CollectSliceRaw(sn, sFrom, sTo, hasTo, sStep, dst); }
                         hasSingle = false;
                         single = null;
                         if (isLast3) { return; }
@@ -558,11 +573,12 @@ public class JsonPath {
 
                 int idx2 = 0;
                 if (JsonPath.TryIndexSlice(src, bs, be, out idx2)) {
-                    if (hasSingle) {
-                        if (single.IsArray()) {
-                            int arrN = single.Count();
+                    if (hasSingle && single != null) {
+                        JsonValue sn = single;
+                        if (sn.IsArray()) {
+                            int arrN = sn.Count();
                             int ri = idx2 < 0 ? arrN + idx2 : idx2;
-                            single = (ri >= 0 && ri < arrN) ? single.At(ri) : null;
+                            single = (ri >= 0 && ri < arrN) ? sn.At(ri) : null;
                             if (single == null) { hasSingle = false; }
                         } else {
                             single = null;
@@ -581,9 +597,10 @@ public class JsonPath {
                 }
 
                 // 无引号键名 '[name]'
-                if (hasSingle) {
-                    if (single.IsObject()) {
-                        single = single.Get(src.Substring(bs, be - bs));
+                if (hasSingle && single != null) {
+                    JsonValue sn = single;
+                    if (sn.IsObject()) {
+                        single = sn.Get(src.Substring(bs, be - bs));
                         if (single == null) { hasSingle = false; }
                     } else {
                         single = null;
@@ -920,7 +937,7 @@ public class JsonPath {
 
     static bool ParseFilterPlan(
         string src, nint pp, int fs, int fe,
-        out string key0, out List<string> extraKeys, out bool selfNode,
+        out string? key0, out List<string>? extraKeys, out bool selfNode,
         out int opKind, out int rhsKind, out double rhsNum, out string rhsStr, out bool rhsBool
     ) {
         key0 = null;
@@ -973,7 +990,7 @@ public class JsonPath {
             int i = fs + 1;
             while (i < le) {
                 int c = src[i] & 255;
-                string segKey = null;
+                string segKey = "";
                 if (c == 46) {
                     i = i + 1;
                     int ks = i;
@@ -1003,8 +1020,9 @@ public class JsonPath {
                 if (key0 == null) {
                     key0 = segKey;
                 } else {
-                    if (extraKeys == null) { extraKeys = new List<string>(); }
-                    extraKeys.Add(segKey);
+                    List<string> ek = extraKeys ?? new List<string>();
+                    ek.Add(segKey);
+                    extraKeys = ek;
                 }
             }
         }
@@ -1052,20 +1070,23 @@ public class JsonPath {
     }
 
     static bool MatchFilterElem(
-        JsonValue elem, string key0, List<string> extraKeys, bool selfNode,
+        JsonValue elem, string? key0, List<string>? extraKeys, bool selfNode,
         int opKind, int rhsKind, double rhsNum, string rhsStr, bool rhsBool
     ) {
-        JsonValue cur = elem;
+        JsonValue? cur = elem;
         if (!selfNode) {
-            if (cur == null || !cur.IsObject()) {
+            if (cur == null || key0 == null || !cur.IsObject()) {
                 cur = null;
             } else {
-                cur = cur.Get(key0);
+                JsonValue c0 = cur;
+                cur = c0.Get(key0);
                 if (extraKeys != null) {
                     int kn = extraKeys.Count;
                     for (int i = 0; i < kn; i = i + 1) {
-                        if (cur == null || !cur.IsObject()) { cur = null; break; }
-                        cur = cur.Get(extraKeys[i]);
+                        if (cur == null) { break; }
+                        JsonValue cn = cur;
+                        if (!cn.IsObject()) { cur = null; break; }
+                        cur = cn.Get(extraKeys[i]);
                     }
                 }
             }
@@ -1074,23 +1095,24 @@ public class JsonPath {
             return cur != null && !cur.IsNull();
         }
         if (cur == null || rhsKind == 0) { return false; }
+        JsonValue cv = cur;
         if (opKind == 1) { // ==
-            if (rhsKind == 1) { return cur.IsNumber() && cur.AsDouble(0.0) == rhsNum; }
-            if (rhsKind == 2) { return cur.IsString() && cur.AsString("") == rhsStr; }
-            if (rhsKind == 3) { return cur.IsBool() && cur.AsBool(false) == rhsBool; }
-            if (rhsKind == 4) { return cur.IsNull(); }
+            if (rhsKind == 1) { return cv.IsNumber() && cv.AsDouble(0.0) == rhsNum; }
+            if (rhsKind == 2) { return cv.IsString() && cv.AsString("") == rhsStr; }
+            if (rhsKind == 3) { return cv.IsBool() && cv.AsBool(false) == rhsBool; }
+            if (rhsKind == 4) { return cv.IsNull(); }
             return false;
         }
         if (opKind == 2) { // !=
-            if (rhsKind == 1) { return !(cur.IsNumber() && cur.AsDouble(0.0) == rhsNum); }
-            if (rhsKind == 2) { return !(cur.IsString() && cur.AsString("") == rhsStr); }
-            if (rhsKind == 3) { return !(cur.IsBool() && cur.AsBool(false) == rhsBool); }
-            if (rhsKind == 4) { return !cur.IsNull(); }
+            if (rhsKind == 1) { return !(cv.IsNumber() && cv.AsDouble(0.0) == rhsNum); }
+            if (rhsKind == 2) { return !(cv.IsString() && cv.AsString("") == rhsStr); }
+            if (rhsKind == 3) { return !(cv.IsBool() && cv.AsBool(false) == rhsBool); }
+            if (rhsKind == 4) { return !cv.IsNull(); }
             return true;
         }
         if (rhsKind == 1) {
-            if (!cur.IsNumber()) { return false; }
-            double a = cur.AsDouble(0.0);
+            if (!cv.IsNumber()) { return false; }
+            double a = cv.AsDouble(0.0);
             if (opKind == 3) { return a > rhsNum; }
             if (opKind == 4) { return a >= rhsNum; }
             if (opKind == 5) { return a < rhsNum; }
@@ -1098,8 +1120,8 @@ public class JsonPath {
             return false;
         }
         if (rhsKind == 2) {
-            if (!cur.IsString()) { return false; }
-            string a = cur.AsString("");
+            if (!cv.IsString()) { return false; }
+            string a = cv.AsString("");
             if (opKind == 3) { return a > rhsStr; }
             if (opKind == 4) { return a >= rhsStr; }
             if (opKind == 5) { return a < rhsStr; }
@@ -1108,9 +1130,9 @@ public class JsonPath {
         return false;
     }
 
-    static JsonValue FindFirstFilterMatch(JsonValue node, string src, nint pp, int fs, int fe) {
-        string key0 = null;
-        List<string> extraKeys = null;
+    static JsonValue? FindFirstFilterMatch(JsonValue node, string src, nint pp, int fs, int fe) {
+        string? key0 = null;
+        List<string>? extraKeys = null;
         bool selfNode = false;
         int opKind = 0;
         int rhsKind = 0;
@@ -1142,8 +1164,8 @@ public class JsonPath {
 
     static void ApplyFilterSingleChild(JsonValue node, string src, nint pp, int fs, int fe, string childKey, List<JsonValue> dst) {
         if (!node.IsArray() && !node.IsObject()) { return; }
-        string key0 = null;
-        List<string> extraKeys = null;
+        string? key0 = null;
+        List<string>? extraKeys = null;
         bool selfNode = false;
         int opKind = 0;
         int rhsKind = 0;
@@ -1180,8 +1202,8 @@ public class JsonPath {
 
     static void ApplyFilterSingle(JsonValue node, string src, nint pp, int fs, int fe, List<JsonValue> dst) {
         if (!node.IsArray() && !node.IsObject()) { return; }
-        string key0 = null;
-        List<string> extraKeys = null;
+        string? key0 = null;
+        List<string>? extraKeys = null;
         bool selfNode = false;
         int opKind = 0;
         int rhsKind = 0;
@@ -1211,8 +1233,8 @@ public class JsonPath {
     }
 
     static void ApplyFilterList(List<JsonValue> nodes, string src, nint pp, int fs, int fe, List<JsonValue> dst) {
-        string key0 = null;
-        List<string> extraKeys = null;
+        string? key0 = null;
+        List<string>? extraKeys = null;
         bool selfNode = false;
         int opKind = 0;
         int rhsKind = 0;

@@ -17,7 +17,7 @@ public class JsonSchemaResult {
     public int Count() { return this.errors.Count; }
 
     // 第一条错误（没有返回 null）。
-    public JsonSchemaError First() {
+    public JsonSchemaError? First() {
         if (this.errors.Count == 0) { return null; }
         return this.errors[0];
     }
