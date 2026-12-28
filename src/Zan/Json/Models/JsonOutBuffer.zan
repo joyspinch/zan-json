@@ -1,0 +1,16 @@
+using System;
+
+namespace Zan.Json;
+
+internal class JsonOutBuffer {
+    public byte[] buf;
+    public int pos;
+    public int cap;
+    public int budget;
+    public JsonOutBuffer(int cap, int budget) {
+        this.buf = new byte[cap];
+        this.pos = 0;
+        this.cap = cap;
+        this.budget = budget;
+    }
+}

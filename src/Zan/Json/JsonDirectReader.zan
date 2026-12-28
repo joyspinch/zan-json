@@ -151,9 +151,9 @@ public class JsonDirectReader {
             while (e > 22) { v = v * 1e22; e = e - 22; }
             while (e < -22) { v = v / 1e22; e = e + 22; }
             if (e >= 0) {
-                v = v * JsonValue.Pow10Tab[e];
+                v = v * JsonScan.Pow10Tab[e];
             } else {
-                v = v / JsonValue.Pow10Tab[0 - e];
+                v = v / JsonScan.Pow10Tab[0 - e];
             }
         }
         value = neg ? (v == 0.0 ? -0.0 : (0.0 - v)) : v;

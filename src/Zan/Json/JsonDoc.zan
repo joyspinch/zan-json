@@ -617,243 +617,30 @@ public partial class JsonDoc {
         return (long)(-1 - pos);
     }
 
-    // 熔合解析核心：单函数显式状态机。
-    // 根值深度为 0，对象成员和数组元素都增加一层。
-    // 值完成后就地记账并级联处理分隔符与逐层收口，仅对象"要键"时
-    // 切 wantKey 布尔，空容器走免推栈快路径。
-    // 错误 -(位置+1) 为首错位置。
+    // 列表输出适配入口（复用 ParseTapeStr 单一核心状态机）。
+    // 错误 -(位置+1) 为首错位置；成功返回消费结束偏移。
     public static int ParseCore(List<JsonSlot> sl, List<JsonPair> pr,
     List<string> pool, string src, byte[] buf, int len) {
-        return JsonDoc.ParseCoreValues(sl, pr, pool, src, buf, len, false);
-    }
-
-    private static int ParseCoreValues(List<JsonSlot> sl, List<JsonPair> pr,
-    List<string> pool, string src, byte[] buf, int len, bool deferEscapes) {
-        // Four integers per frame. Grow by actual input depth, independent of MaxDepth.
-        int[] fr = new int[64 * 4];
-        StringBuilder? escaped = null;
-        int maxd = JsonDoc.MaxDepth;
-        int depth = 0;
-        int pbase = -4;  // 栈顶帧基下标 = (depth-1)*4
-        bool wantKey = false;  // 对象帧期待键（其余情况恒 false）
-        int pos = 0;
-        while (true) {
-            pos = JsonScan.SkipWhitespace((nint)buf, pos, len);
-            if (pos >= len) { return -1 - pos; }
-            int c = buf[pos] & 255;
-            if (depth > maxd) { return -1 - pos; }
-            if (wantKey) {
-                // ---- 对象键：'"' + SIMD 扫描 + ':' ----
-                if (c != 34) { return -1 - pos; }
-                pos = JsonDoc.ScanObjectKey(pr, pool, src, buf, len, pos, pbase, fr, ref escaped);
-                if (pos < 0) { return pos; }
-                pos = JsonScan.SkipWhitespace((nint)buf, pos, len);
-                if (pos >= len || buf[pos] != 58) { return -1 - pos; }
-                pos = pos + 1;
-                wantKey = false;
-                continue;
-            }
-            // ---- 值分派 ----
-            int vslot = 0;
-            if (c == 34) {
-                // ---- 字符串值：SIMD 向量查找闭引号与转义符 ----
-                int p2 = pos + 1;
-                int start = p2;
-                int res = JsonScan.StringEnd((nint)buf, p2, len);
-                if (res >= 0 && res < len) {
-                    int q = (int)res;
-                    JsonSlot ts = new JsonSlot();
-                    ts.a = (long)3 | ((long)start << 8);
-                    ts.b = (long)(q - start);
-                    sl.Add(ts);
-                    pos = q + 1;
-                    vslot = sl.Count - 1;
-                } else if (res < 0) {
-                    int esc = -1 - res;
-                    int pe;
-                    if (deferEscapes) {
-                        pe = JsonDoc.ValidateEscaped(src, buf, len, esc);
-                        if (pe < 0) { return pe; }
-                        sl.Add(JsonDoc.DeferredStringSlot(start, esc));
-                    } else {
-                        pe = JsonDoc.DecodeEscaped(pool, src, buf, len, start, esc, ref escaped);
-                        if (pe < 0) { return pe; }
-                        JsonSlot ts2 = new JsonSlot();
-                        ts2.a = -256L | 3L;
-                        ts2.b = (long)(pool.Count - 1);
-                        sl.Add(ts2);
-                    }
-                    pos = pe;
-                    vslot = sl.Count - 1;
-                } else {
-                    return -1 - len;
-                }
-            } else if (c == 123) {
-                // ---- '{'：先窥探空对象（免推栈快路径）----
-                int pk = JsonScan.SkipWhitespace((nint)buf, (pos + 1), len);
-                if (pk < len && buf[pk] == 125) {
-                    // 空对象：首对下标 -1（链立即终止，避免串进之后
-                    // 别的对象的键），b = 1<<31。
-                    JsonSlot te = new JsonSlot();
-                    te.a = (long)5 | ((long)-1 << 8);
-                    te.b = (long)1 << 31;
-                    sl.Add(te);
-                    pos = pk + 1;
-                    vslot = sl.Count - 1;
-                } else {
-                    if (depth >= fr.Length / 4) { fr = JsonDoc.GrowFrames(fr, depth, len); }
-                    JsonSlot to = new JsonSlot();
-                    to.a = (long)5 | ((long)pr.Count << 8);
-                    sl.Add(to);
-                    int fo = depth * 4;
-                    fr[fo] = 5;
-                    fr[fo + 1] = sl.Count - 1;
-                    fr[fo + 2] = 0;
-                    fr[fo + 3] = -1;
-                    depth = depth + 1;
-                    pbase = fo;
-                    pos = pos + 1;
-                    wantKey = true;
-                    continue;
-                }
-            } else if (c == 91) {
-                // ---- '['：先窥探空数组（免推栈快路径）----
-                int pk = JsonScan.SkipWhitespace((nint)buf, (pos + 1), len);
-                if (pk < len && buf[pk] == 93) {
-                    JsonSlot te2 = new JsonSlot();
-                    te2.a = 4;
-                    te2.b = (long)1 << 31;
-                    sl.Add(te2);
-                    pos = pk + 1;
-                    vslot = sl.Count - 1;
-                } else {
-                    if (depth >= fr.Length / 4) { fr = JsonDoc.GrowFrames(fr, depth, len); }
-                    JsonSlot ta = new JsonSlot();
-                    ta.a = 4;
-                    sl.Add(ta);
-                    int fa = depth * 4;
-                    fr[fa] = 4;
-                    fr[fa + 1] = sl.Count - 1;
-                    fr[fa + 2] = 0;
-                    fr[fa + 3] = -1;
-                    depth = depth + 1;
-                    pbase = fa;
-                    pos = pos + 1;
-                    wantKey = false;
-                    continue;
-                }
-            } else if (c == 116) {
-                if (len - pos < 4 || buf[pos + 1] != 114 || buf[pos + 2] != 117 || buf[pos + 3] != 101) { return -1 - pos; }
-                JsonSlot tt = new JsonSlot();
-                tt.a = 1;
-                sl.Add(tt);
-                pos = pos + 4;
-                vslot = sl.Count - 1;
-            } else if (c == 102) {
-                if (len - pos < 5 || buf[pos + 1] != 97 || buf[pos + 2] != 108 || buf[pos + 3] != 115 || buf[pos + 4] != 101) {
-                    return -1 - pos;
-                }
-                JsonSlot tf = new JsonSlot();
-                tf.a = 6;
-                sl.Add(tf);
-                pos = pos + 5;
-                vslot = sl.Count - 1;
-            } else if (c == 110) {
-                if (len - pos < 4 || buf[pos + 1] != 117 || buf[pos + 2] != 108 || buf[pos + 3] != 108) { return -1 - pos; }
-                JsonSlot tn = new JsonSlot();
-                tn.a = 0;
-                sl.Add(tn);
-                pos = pos + 4;
-                vslot = sl.Count - 1;
-            } else {
-                int ns = pos;
-                int ni = pos;
-                if (c == 45) { ni = ni + 1; }
-                long nacc = 0;
-                int ndig = 0;
-                while (ni < len) {
-                    int d = (buf[ni] & 255) - 48;
-                    if (d < 0 || d > 9) { break; }
-                    if (ndig < 18) { nacc = nacc * 10 + d; }
-                    ndig = ndig + 1;
-                    ni = ni + 1;
-                }
-                bool nok = ndig >= 1;
-                bool nisInt = nok;
-                if (nok && ni < len && (buf[ni] & 255) == 46) {
-                    nisInt = false;
-                    ni = ni + 1;
-                    int nfd = 0;
-                    while (ni < len) {
-                        int d = (buf[ni] & 255) - 48;
-                        if (d < 0 || d > 9) { break; }
-                        nfd = nfd + 1;
-                        ni = ni + 1;
-                    }
-                    if (nfd == 0) { nok = false; }
-                }
-                if (nok && ni < len && ((buf[ni] & 255) == 101 || (buf[ni] & 255) == 69)) {
-                    nisInt = false;
-                    ni = ni + 1;
-                    if (ni < len && ((buf[ni] & 255) == 43 || (buf[ni] & 255) == 45)) { ni = ni + 1; }
-                    int ned = 0;
-                    while (ni < len) {
-                        int d = (buf[ni] & 255) - 48;
-                        if (d < 0 || d > 9) { break; }
-                        ned = ned + 1;
-                        ni = ni + 1;
-                    }
-                    if (ned == 0) { nok = false; }
-                }
-                if (!nok) { return -1 - ni; }
-                JsonSlot tn2 = new JsonSlot();
-                if (nisInt && ndig <= 18) {
-                    if (c == 45) { nacc = 0 - nacc; }
-                    tn2.a = 2;
-                    tn2.b = nacc;
-                } else {
-                    tn2.a = 7L | ((long)ns << 8);
-                    tn2.b = (long)(ni - ns);
-                }
-                sl.Add(tn2);
-                pos = ni;
-                vslot = sl.Count - 1;
-            }
-            // ---- 值完成：父帧记账（顶层值即文档完）----
-            if (depth == 0) { return pos; }
-            if (fr[pbase] == 4) {
-                fr[pbase + 2] = fr[pbase + 2] + 1;
-            } else {
-                pr[fr[pbase + 3]].valueSlot = vslot;
-            }
-            // ---- 分隔级联：逗号继续取值/键，收口逐层向上 ----
-            while (true) {
-                pos = JsonScan.SkipWhitespace((nint)buf, pos, len);
-                if (pos >= len) { return -1 - pos; }
-                c = buf[pos] & 255;
-                if (c == 44) {
-                    pos = pos + 1;
-                    if (pos < len && (buf[pos] & 255) == 32) { pos = pos + 1; }
-                    wantKey = fr[pbase] == 5;
-                    break;
-                }
-                int close = fr[pbase] == 4 ? 93 : 125;
-                if (c != close) { return -1 - pos; }
-                pos = pos + 1;
-                int ms2 = fr[pbase + 1];
-                sl[ms2].b = (long)fr[pbase + 2]
-                | ((long)(sl.Count - ms2) << 31);
-                depth = depth - 1;
-                pbase = pbase - 4;
-                if (depth == 0) { return pos; }
-                // 收口的容器是父帧的值：
-                if (fr[pbase] == 4) {
-                    fr[pbase + 2] = fr[pbase + 2] + 1;
-                } else {
-                    pr[fr[pbase + 3]].valueSlot = ms2;
-                }
-            }
-            continue;
+        string input = (src != null && src.Length >= len) ? src : buf.ToStr(0, len);
+        JsonScratch sc = JsonDoc.RentScratch();
+        try {
+            JsonDoc doc = new JsonDoc();
+            doc.src = input;
+            doc.buf = buf;
+            doc.escPool = pool;
+            long result = JsonDoc.ParseTapeStr(input, len, sc.slots, sc.slots.Length,
+                sc.pairs, sc.pairs.Length, sc.fr, sc.counts, doc, false, null);
+            if (result < 0L) { return (int)result; }
+            if (result != 0L) { return -1; }
+            int scnt = (int)sc.counts[0];
+            int pcnt = (int)sc.counts[1];
+            for (int i = 0; i < scnt; i = i + 1) { sl.Add(doc.slots[i]); }
+            for (int i = 0; i < pcnt; i = i + 1) { pr.Add(doc.pairs[i]); }
+            if (doc.slots.Length <= JsonScratch.MaxRetainedSlots) { sc.slots = doc.slots; }
+            if (doc.pairs.Length <= JsonScratch.MaxRetainedPairs) { sc.pairs = doc.pairs; }
+            return (int)sc.counts[2];
+        } finally {
+            sc.leased = false;
         }
     }
 
@@ -862,10 +649,6 @@ public partial class JsonDoc {
     List<string> pool, string src, byte[] buf, int len, int pos,
     int pbase, int[] fr) {
         StringBuilder? escaped = null;
-        return JsonDoc.ScanObjectKey(pr, pool, src, buf, len, pos, pbase, fr, ref escaped);
-    }
-
-    private static int ScanObjectKey(List<JsonPair> pr, List<string> pool, string src, byte[] buf, int len, int pos, int pbase, int[] fr, ref StringBuilder? escaped) {
         int p2 = pos + 1;
         int start = p2;
         int res = JsonScan.StringEnd((nint)buf, p2, len);
@@ -886,7 +669,7 @@ public partial class JsonDoc {
             pair.keyLen = q - start;
             pos = q + 1;
         } else {
-            int pe = JsonDoc.DecodeEscaped(pool, src, buf, len, start, esc, ref escaped);
+            int pe = JsonDoc.DecodeEscapedStr(pool, src, len, start, esc, ref escaped);
             if (pe < 0) { return pe; }
             pair.keyStart = -1;
             pair.keyLen = pool.Count - 1;
@@ -919,10 +702,6 @@ public partial class JsonDoc {
     public static int EscStringInto(List<string> pool, string src, byte[] buf,
     int len, int start, int esc) {
         StringBuilder? escaped = null;
-        return JsonDoc.DecodeEscaped(pool, src, buf, len, start, esc, ref escaped);
-    }
-
-    private static int DecodeEscaped(List<string> pool, string src, byte[] buf, int len, int start, int esc, ref StringBuilder? escaped) {
         return JsonDoc.DecodeEscapedStr(pool, src, len, start, esc, ref escaped);
     }
 
@@ -994,9 +773,7 @@ public partial class JsonDoc {
         return -1 - pos;
     }
 
-    private static int ValidateEscaped(string src, byte[] buf, int len, int escapeAt) {
-        return JsonDoc.ValidateEscapedStr(src, len, escapeAt);
-    }
+
 
     // Scan escape syntax, reject raw NUL bytes, and locate the closing quote.
     private static int ValidateEscapedStr(string src, int len, int escapeAt) {
@@ -1047,129 +824,12 @@ public partial class JsonDoc {
     }
 
     internal static double DoubleInRangeStr(string buf, int from, int to) {
-        int i = from;
-        bool neg = false;
-        if (i < to && (buf[i] & 255) == 45) { neg = true; i = i + 1; }
-        else if (i < to && (buf[i] & 255) == 43) { i = i + 1; }
-        long mant = 0;
-        int exp10 = 0;
-        bool roundUp = false;
-        bool seenDigit = false;
-        while (i < to) {
-            int d = (buf[i] & 255) - 48;
-            if (d < 0 || d > 9) { break; }
-            seenDigit = true;
-            if (mant < 100000000000000000) { mant = mant * 10 + d; }
-            else { if (!roundUp && d >= 5) { roundUp = true; } exp10 = exp10 + 1; }
-            i = i + 1;
-        }
-        if (i < to && (buf[i] & 255) == 46) {
-            i = i + 1;
-            while (i < to) {
-                int d = (buf[i] & 255) - 48;
-                if (d < 0 || d > 9) { break; }
-                seenDigit = true;
-                if (mant < 100000000000000000) { mant = mant * 10 + d; exp10 = exp10 - 1; }
-                else { if (!roundUp && d >= 5) { roundUp = true; } }
-                i = i + 1;
-            }
-        }
-        if (!seenDigit) { return 0.0; }
-        if (i < to && ((buf[i] & 255) == 101 || (buf[i] & 255) == 69)) {
-            i = i + 1;
-            bool eneg = false;
-            if (i < to && (buf[i] & 255) == 45) { eneg = true; i = i + 1; }
-            else if (i < to && (buf[i] & 255) == 43) { i = i + 1; }
-            int ex = 0;
-            while (i < to) {
-                int d = (buf[i] & 255) - 48;
-                if (d < 0 || d > 9) { break; }
-                if (ex < 100000000) { ex = ex * 10 + d; }
-                i = i + 1;
-            }
-            if (eneg) { exp10 = exp10 - ex; } else { exp10 = exp10 + ex; }
-        }
-        if (roundUp) { mant = mant + 1; }
-        double v = mant;
-        int e = exp10;
-        if (e > 350) { e = 350; } else if (e < -350) { e = -350; }
-        while (e > 22) { v = v * 1e22; e = e - 22; }
-        while (e < -22) { v = v / 1e22; e = e + 22; }
-        v = e >= 0 ? (v * JsonValue.Pow10Tab[e]) : (v / JsonValue.Pow10Tab[0 - e]);
-        return neg ? (v == 0.0 ? -0.0 : (0.0 - v)) : v;
+        return JsonScan.ParseDouble((nint)buf, from, to);
     }
 
-    // 就地解析 [from, to) 的浮点 token。运算顺序与
-    // JsonValue.DoubleOf 完全一致（long 尾数 + 精确 10 的幂表一次
-    // 缩放），结果位级相同。
+    // 就地解析 [from, to) 的浮点 token（统一复用 JsonScan.ParseDouble）。
     public static double DoubleInRange(byte[] buf, int from, int to) {
-        int i = from;
-        bool neg = false;
-        if (i < to && (buf[i] & 255) == 45) { neg = true; i = i + 1; }
-        else if (i < to && (buf[i] & 255) == 43) { i = i + 1; }
-        long mant = 0;
-        int exp10 = 0;
-        bool roundUp = false;
-        bool seenDigit = false;
-        while (i < to) {
-            int d = (buf[i] & 255) - 48;
-            if (d < 0 || d > 9) { break; }
-            seenDigit = true;
-            if (mant < 100000000000000000) {
-                mant = mant * 10 + d;
-            } else {
-                if (!roundUp && d >= 5) { roundUp = true; }
-                exp10 = exp10 + 1;
-            }
-            i = i + 1;
-        }
-        if (i < to && (buf[i] & 255) == 46) {
-            i = i + 1;
-            while (i < to) {
-                int d = (buf[i] & 255) - 48;
-                if (d < 0 || d > 9) { break; }
-                seenDigit = true;
-                if (mant < 100000000000000000) {
-                    mant = mant * 10 + d;
-                    exp10 = exp10 - 1;
-                } else {
-                    if (!roundUp && d >= 5) { roundUp = true; }
-                }
-                i = i + 1;
-            }
-        }
-        if (!seenDigit) { return 0.0; }
-        if (i < to && ((buf[i] & 255) == 101 || (buf[i] & 255) == 69)) {
-            i = i + 1;
-            bool eneg = false;
-            if (i < to && (buf[i] & 255) == 45) { eneg = true; i = i + 1; }
-            else if (i < to && (buf[i] & 255) == 43) { i = i + 1; }
-            int ex = 0;
-            while (i < to) {
-                int d = (buf[i] & 255) - 48;
-                if (d < 0 || d > 9) { break; }
-                if (ex < 100000000) { ex = ex * 10 + d; }
-                i = i + 1;
-            }
-            if (eneg) { exp10 = exp10 - ex; } else { exp10 = exp10 + ex; }
-        }
-        if (roundUp) { mant = mant + 1; }
-        double v = mant;
-        int e = exp10;
-        if (e > 350) { e = 350; }
-        else if (e < -350) { e = -350; }
-        while (e > 22) { v = v * 1e22; e = e - 22; }
-        while (e < -22) { v = v / 1e22; e = e + 22; }
-        if (e >= 0) {
-            v = v * JsonValue.Pow10Tab[e];
-        } else {
-            v = v / JsonValue.Pow10Tab[0 - e];
-        }
-        if (neg) {
-            if (v == 0.0) { return -0.0; }
-            return 0.0 - v;
-        }
-        return v;
+        return JsonScan.ParseDouble((nint)buf, from, to);
     }
 
     // 从 `at` 开始的 4 位十六进制值；不足 4 位或含非十六进制

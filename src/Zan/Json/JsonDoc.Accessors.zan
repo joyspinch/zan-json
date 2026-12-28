@@ -185,7 +185,7 @@ public partial class JsonDoc {
         if (k == 6) { return 0; }
         if (k == 3) {
             string s = this.StrOfSlot(at);
-            if (s != null && s.Length > 0) { return JsonValue.IntOf(s); }
+            if (s != null && s.Length > 0) { return JsonScan.IntOf(s); }
         }
         return dflt;
     }
@@ -207,14 +207,14 @@ public partial class JsonDoc {
                 if (ch < 48 || ch > 57) { intShape = false; break; }
                 idx = idx + 1;
             }
-            if (intShape) { return JsonValue.LongOf(this.src.Substring(ns, len)); }
+            if (intShape) { return JsonScan.LongOf(this.src.Substring(ns, len)); }
             return (long)JsonDoc.DoubleInRangeStr(this.src, ns, ns + len);
         }
         if (k == 1) { return 1L; }
         if (k == 6) { return 0L; }
         if (k == 3) {
             string s = this.StrOfSlot(at);
-            if (s != null && s.Length > 0) { return JsonValue.LongOf(s); }
+            if (s != null && s.Length > 0) { return JsonScan.LongOf(s); }
         }
         return dflt;
     }
@@ -232,7 +232,7 @@ public partial class JsonDoc {
         if (k == 6) { return 0.0; }
         if (k == 3) {
             string s = this.StrOfSlot(at);
-            if (s != null && s.Length > 0) { return JsonValue.DoubleOf(s); }
+            if (s != null && s.Length > 0) { return JsonScan.ParseDouble((nint)s, 0, s.Length); }
         }
         return dflt;
     }
