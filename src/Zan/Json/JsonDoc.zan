@@ -774,7 +774,6 @@ public partial class JsonDoc {
     }
 
 
-
     // Scan escape syntax, reject raw NUL bytes, and locate the closing quote.
     private static int ValidateEscapedStr(string src, int len, int escapeAt) {
         nint address = (nint)src;
@@ -845,9 +844,4 @@ public partial class JsonDoc {
     // 与 JSON 序列化 (ToJson/WriteSlot) 见 JsonDoc.Accessors.zan
 }
 
-// JsonDoc.ForEachChild 的回调：接收每个子节点槽位（数组元素或对象成员值）。
-public delegate void JsonChildVisitor(int childSlot);
 
-public delegate void JsonDocScopeAction(JsonDoc doc);
-
-public delegate T JsonDocScopeFunc<T>(JsonDoc doc);

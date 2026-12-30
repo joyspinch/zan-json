@@ -1,4 +1,3 @@
-using Zan.Json;
 namespace Zan.Json.Schema;
 
 // 校验结果。

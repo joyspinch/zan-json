@@ -1,0 +1,4 @@
+
+namespace Zan.Json;
+
+public delegate T JsonDocScopeFunc<T>(JsonDoc doc);

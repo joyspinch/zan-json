@@ -597,24 +597,7 @@ public class JsonPath {
                 }
 
                 // 无引号键名 '[name]'
-                if (hasSingle && single != null) {
-                    JsonValue sn = single;
-                    if (sn.IsObject()) {
-                        single = sn.Get(src.Substring(bs, be - bs));
-                        if (single == null) { hasSingle = false; }
-                    } else {
-                        single = null;
-                        hasSingle = false;
-                    }
-                } else if (cur != null && cur.Count > 0) {
-                    string key = src.Substring(bs, be - bs);
-                    List<JsonValue> dst = isLast3 ? out2 : (scratch != null ? scratch : new List<JsonValue>());
-                    if (!isLast3) { dst.Clear(); }
-                    JsonPath.CollectKeyFromList(cur, key, dst);
-                    if (isLast3) { return; }
-                    scratch = cur;
-                    cur = dst;
-                }
+                if (JsonPath.EvalUnquotedBracketKey(src, bs, be, isLast3, ref hasSingle, ref single, ref cur, ref scratch, out2)) { return; }
                 pos = nextPos3;
                 continue;
             }
@@ -627,6 +610,31 @@ public class JsonPath {
         } else if (cur != null) {
             for (int i = 0; i < cur.Count; i = i + 1) { out2.Add(cur[i]); }
         }
+    }
+
+    static bool EvalUnquotedBracketKey(string src, int bs, int be, bool isLast3,
+                                       ref bool hasSingle, ref JsonValue? single,
+                                       ref List<JsonValue>? cur, ref List<JsonValue>? scratch,
+                                       List<JsonValue> out2) {
+        if (hasSingle && single != null) {
+            JsonValue sn = single;
+            if (sn.IsObject()) {
+                single = sn.Get(src.Substring(bs, be - bs));
+                if (single == null) { hasSingle = false; }
+            } else {
+                single = null;
+                hasSingle = false;
+            }
+        } else if (cur != null && cur.Count > 0) {
+            string key = src.Substring(bs, be - bs);
+            List<JsonValue> dst = isLast3 ? out2 : (scratch != null ? scratch : new List<JsonValue>());
+            if (!isLast3) { dst.Clear(); }
+            JsonPath.CollectKeyFromList(cur, key, dst);
+            if (isLast3) { return true; }
+            scratch = cur;
+            cur = dst;
+        }
+        return false;
     }
 
     static void ParseSliceBounds(string src, nint pp, int bs, int be, int colon1,

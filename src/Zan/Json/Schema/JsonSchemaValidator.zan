@@ -1071,33 +1071,39 @@ public class JsonSchemaValidator {
                     this.Fail(sink, "anyOf", "value does not match any schema in anyOf");
                 }
             }
-            int[]? oneOf = node.oneOfNodes;
-            if (oneOf != null) {
-                int n = oneOf.Length;
-                int hits = 0;
-                for (int i = 0; i < n; i = i + 1) {
-                    if (this.CheckNode(oneOf[i], inst, depth + 1, null, true)) {
-                        hits = hits + 1;
-                        if (fastFail && hits > 1) { return false; }
-                    }
-                }
-                if (hits != 1) {
-                    if (fastFail) { return false; }
-                    valid = false;
-                    this.Fail(sink, "oneOf",
-                        "value matches " + Convert.ToString(hits) + " schemas in oneOf, expected exactly 1");
-                }
-            }
-            if (node.notNode >= 0) {
-                if (this.CheckNode(node.notNode, inst, depth + 1, null, true)) {
-                    if (fastFail) { return false; }
-                    valid = false;
-                    this.Fail(sink, "not", "value matches the 'not' schema");
-                }
-            }
+            if (!this.CheckOneOfAndNot(node, inst, depth, sink, fastFail, ref valid)) { return false; }
         }
 
         return valid;
+    }
+
+    private bool CheckOneOfAndNot(CompiledSchemaNode node, JsonValue inst, int depth,
+                                  List<JsonSchemaError>? sink, bool fastFail, ref bool valid) {
+        int[]? oneOf = node.oneOfNodes;
+        if (oneOf != null) {
+            int n = oneOf.Length;
+            int hits = 0;
+            for (int i = 0; i < n; i = i + 1) {
+                if (this.CheckNode(oneOf[i], inst, depth + 1, null, true)) {
+                    hits = hits + 1;
+                    if (fastFail && hits > 1) { return false; }
+                }
+            }
+            if (hits != 1) {
+                if (fastFail) { return false; }
+                valid = false;
+                this.Fail(sink, "oneOf",
+                    "value matches " + Convert.ToString(hits) + " schemas in oneOf, expected exactly 1");
+            }
+        }
+        if (node.notNode >= 0) {
+            if (this.CheckNode(node.notNode, inst, depth + 1, null, true)) {
+                if (fastFail) { return false; }
+                valid = false;
+                this.Fail(sink, "not", "value matches the 'not' schema");
+            }
+        }
+        return true;
     }
 
     static long HashString(string s) {
