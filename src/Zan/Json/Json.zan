@@ -48,6 +48,24 @@ public partial class Json {
         }
     }
 
+    public static int SerializeInto<T>(T obj, ref byte[] buf) {
+        JsonScratch? owner = null;
+        StringBuilder sb = JsonScratch.RentWriteSb(out owner);
+        try {
+            Json.WriteAnyAt<T>(sb, obj, 0);
+            return JsonScratch.CopySbToBuffer(sb, ref buf);
+        } finally {
+            JsonScratch.ReleaseWriteSb(owner, sb);
+        }
+    }
+
+    public static void SerializeInto<T>(T obj, StringBuilder sb) {
+        if (sb == null) {
+            throw new ArgumentNullException("sb");
+        }
+        Json.WriteAnyAt<T>(sb, obj, 0);
+    }
+
     public static T DeserializeBytes<T>(byte[] data) {
         if (data == null) {
             throw new JsonException("JSON buffer cannot be null");

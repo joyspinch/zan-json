@@ -401,6 +401,65 @@ public class JsonDirectReader {
         return true;
     }
 
+    [NoInline]
+    private static bool ReadLongString(nint ptr, int len, int vs, int i, ref int pos, out string val) {
+        if (len - i >= 16) {
+            Vector128 quote = Vector128.Create((byte)34);
+            Vector128 escape = Vector128.Create((byte)92);
+            Vector128 highBits = Vector128.Create((byte)0xE0);
+            while (i + 16 <= len) {
+                Vector128 chunk = Vector128.Load(ptr + (nint)i);
+                Vector128 special = Vector128.Or(Vector128.Equals(chunk, quote), Vector128.Equals(chunk, escape));
+                Vector128 control = Vector128.Equals(Vector128.And(chunk, highBits), Vector128.Zero);
+                Vector128 matched = Vector128.Or(special, control);
+                if (matched.Low != 0L) {
+                    int hit = i + (BitOperations.TrailingZeroCount(matched.Low) >> 3);
+                    byte hb = NativeMemory.At<byte>(ptr, (long)hit);
+                    if (hb == (byte)34) {
+                        val = StringBuilder.AllocStringFromPtr(ptr + (nint)vs, hit - vs);
+                        pos = hit + 1;
+                        return true;
+                    }
+                    if (hb == (byte)92) {
+                        return JsonDirectReader.ReadEscapedStringAt(ptr, len, vs, hit, ref pos, out val);
+                    }
+                    val = "";
+                    return false;
+                }
+                if (matched.High != 0L) {
+                    int hit = i + 8 + (BitOperations.TrailingZeroCount(matched.High) >> 3);
+                    byte hb = NativeMemory.At<byte>(ptr, (long)hit);
+                    if (hb == (byte)34) {
+                        val = StringBuilder.AllocStringFromPtr(ptr + (nint)vs, hit - vs);
+                        pos = hit + 1;
+                        return true;
+                    }
+                    if (hb == (byte)92) {
+                        return JsonDirectReader.ReadEscapedStringAt(ptr, len, vs, hit, ref pos, out val);
+                    }
+                    val = "";
+                    return false;
+                }
+                i = i + 16;
+            }
+        }
+        while (i < len) {
+            byte b = NativeMemory.At<byte>(ptr, (long)i);
+            if (b == (byte)34) {
+                val = StringBuilder.AllocStringFromPtr(ptr + (nint)vs, i - vs);
+                pos = i + 1;
+                return true;
+            }
+            if (b == (byte)92) {
+                return JsonDirectReader.ReadEscapedStringAt(ptr, len, vs, i, ref pos, out val);
+            }
+            if (b < (byte)32) { val = ""; return false; }
+            i = i + 1;
+        }
+        val = "";
+        return false;
+    }
+
     [AlwaysInline]
     public static bool ReadString(string? src, nint ptr, int len, ref int pos, out string val) {
         int p = pos;
@@ -410,7 +469,9 @@ public class JsonDirectReader {
         }
         int vs = p + 1;
         int i = vs;
-        while (i + 8 <= len) {
+        int swarLim = vs + 16;
+        if (swarLim > len) { swarLim = len; }
+        while (i + 8 <= swarLim) {
             ulong w = NativeMemory.ReadUnaligned<ulong>(ptr + (nint)i);
             ulong m = 0UL;
             unchecked {
@@ -437,6 +498,9 @@ public class JsonDirectReader {
                 return false;
             }
             i = i + 8;
+        }
+        if (len - i >= 16) {
+            return JsonDirectReader.ReadLongString(ptr, len, vs, i, ref pos, out val);
         }
         while (i < len) {
             byte b = NativeMemory.At<byte>(ptr, (long)i);

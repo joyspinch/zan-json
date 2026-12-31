@@ -101,6 +101,16 @@ public class JsonScratch {
         return bytes;
     }
 
+    public static int CopySbToBuffer(StringBuilder sb, ref byte[] buf) {
+        int n = sb.Length;
+        if (n <= 0) { return 0; }
+        if (buf == null || buf.Length < n) {
+            buf = new byte[n];
+        }
+        NativeMemory.Copy((nint)buf, sb.BufferPtr(), n);
+        return n;
+    }
+
     internal static JsonOutBuffer RentOutBuffer(int hint, int budget, out JsonScratch? owner) {
         JsonScratch sc = JsonDoc.GetScratch();
         if (!sc.outBufLeased) {
