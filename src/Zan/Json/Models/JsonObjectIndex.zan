@@ -40,7 +40,7 @@ public class JsonObjectIndex {
         StringView view = StringView.FromString(key);
         int bucket = this.FindBucket(table, view, JsonObjectIndex.HashKey(view));
         if (bucket < 0 || table[bucket] == 0L) { return -1; }
-        return this.doc.PropertyValue((int)table[bucket] - 1);
+        return this.doc.PropertyValue((int)(table[bucket] & 0xFFFFFFFFL) - 1);
     }
 
     private int FindBucket(long[] table, StringView key, int hash) {
@@ -49,7 +49,7 @@ public class JsonObjectIndex {
         for (int i = 0; i < JsonObjectIndex.MaxProbes; i = i + 1) {
             long entry = table[bucket];
             if (entry == 0L) { return bucket; }
-            if ((int)(entry >> 32) == hash && this.doc.PropertyNameView((int)entry - 1).Equals(key)) {
+            if ((int)(entry >> 32) == hash && this.doc.PropertyNameView((int)(entry & 0xFFFFFFFFL) - 1).Equals(key)) {
                 return bucket;
             }
             bucket = (bucket + 1) & mask;

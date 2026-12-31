@@ -823,7 +823,7 @@ public partial class JsonDoc {
         }
         StringBuilder? builder = this.deferredEscapeBuilder;
         int pos = JsonDoc.DecodeEscapedStr(ep, this.src, this.src.Length,
-        (int)(payload >> 32), (int)payload, ref builder);
+        (int)(payload >> 32), (int)(payload & 0xFFFFFFFFL), ref builder);
         if (pos < 0) { throw new JsonException("Malformed JSON at position " + Convert.ToString(-1 - pos)); }
         this.deferredEscapeBuilder = builder;
         int index = ep.Count - 1;
