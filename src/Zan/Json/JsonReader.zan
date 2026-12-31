@@ -324,7 +324,7 @@ public class JsonReader {
         while (p < n) {
             int d = (sp[p] & 255) - 48;
             if (d < 0 || d > 9) { break; }
-            acc = acc * 10L + (long)d;
+            if (p - dstart < 18) { acc = acc * 10L + (long)d; }
             p = p + 1;
         }
         int dcnt = p - dstart;

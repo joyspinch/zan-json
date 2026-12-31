@@ -229,13 +229,15 @@ internal class JsonScan {
         bool neg = false;
         if (n > 0 && (t[0] & 255) == 45) { neg = true; i = 1; }
         int acc = 0;
-        while (i < n) {
-            int d = (t[i] & 255) - 48;
-            if (d < 0 || d > 9) { break; }
-            acc = acc * 10 + d;
-            i = i + 1;
+        unchecked {
+            while (i < n) {
+                int d = (t[i] & 255) - 48;
+                if (d < 0 || d > 9) { break; }
+                acc = acc * 10 + d;
+                i = i + 1;
+            }
+            return neg ? (0 - acc) : acc;
         }
-        return neg ? (0 - acc) : acc;
     }
 
     internal static long LongOf(string? t) {
@@ -245,13 +247,15 @@ internal class JsonScan {
         bool neg = false;
         if (n > 0 && (t[0] & 255) == 45) { neg = true; i = 1; }
         long acc = 0L;
-        while (i < n) {
-            int d = (t[i] & 255) - 48;
-            if (d < 0 || d > 9) { break; }
-            acc = acc * 10L + (long)d;
-            i = i + 1;
+        unchecked {
+            while (i < n) {
+                int d = (t[i] & 255) - 48;
+                if (d < 0 || d > 9) { break; }
+                acc = acc * 10L + (long)d;
+                i = i + 1;
+            }
+            return neg ? (0L - acc) : acc;
         }
-        return neg ? (0L - acc) : acc;
     }
 
     internal static double ParseDouble(nint address, int from, int to) {

@@ -16,10 +16,11 @@ public class JsonEqual {
     private static bool EqualNumbers(JsonValue a, JsonValue b) {
         if ((a.numRaw == null || a.numRaw.Length == 0) && (b.numRaw == null || b.numRaw.Length == 0)) {
             if (a.numIsInt && b.numIsInt) { return a.numI == b.numI; }
-            if (!a.numIsInt && !b.numIsInt) { return a.numD == b.numD; }
+            if (!a.numIsInt && !b.numIsInt) { return a.numD <= b.numD && a.numD >= b.numD; }
             long n = a.numIsInt ? a.numI : b.numI;
             double d = a.numIsInt ? b.numD : a.numD;
-            return d >= -9223372036854775808.0 && d < 9223372036854775808.0 && (double)n == d && (long)d == n;
+            double dn = (double)n;
+            return d >= -9223372036854775808.0 && d < 9223372036854775808.0 && dn <= d && dn >= d && (long)d == n;
         }
         string x = JsonValue.NumText(a);
         string y = JsonValue.NumText(b);
