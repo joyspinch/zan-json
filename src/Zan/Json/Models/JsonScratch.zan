@@ -26,6 +26,8 @@ public class JsonScratch {
     internal JsonOutBuffer? outBuf;
     internal bool outBufLeased;
 
+    internal StringBuilder? escapeSb;
+
     public JsonScratch() {
         this.buf = new byte[4096 + 32];
         this.slots = new JsonSlot[512];
@@ -40,9 +42,30 @@ public class JsonScratch {
         this.writeSbLeased = false;
         this.outBuf = null;
         this.outBufLeased = false;
+        this.escapeSb = null;
     }
 
-    internal static StringBuilder RentWriteSb(out JsonScratch? owner) {
+    internal static StringBuilder GetEscapeSb() {
+        JsonScratch sc = JsonDoc.GetScratch();
+        StringBuilder? sb = sc.escapeSb;
+        if (sb == null) {
+            sb = new StringBuilder(128);
+            sc.escapeSb = sb;
+        } else {
+            sb.Clear();
+        }
+        return sb;
+    }
+
+    internal static void ReleaseEscapeSb(StringBuilder sb) {
+        if (sb.Length > JsonScan.MaxRetainedEscapeBytes) {
+            JsonDoc.GetScratch().escapeSb = null;
+        } else {
+            sb.Clear();
+        }
+    }
+
+    public static StringBuilder RentWriteSb(out JsonScratch? owner) {
         JsonScratch sc = JsonDoc.GetScratch();
         if (!sc.writeSbLeased) {
             sc.writeSbLeased = true;
@@ -60,7 +83,7 @@ public class JsonScratch {
         return new StringBuilder(256);
     }
 
-    internal static void ReleaseWriteSb(JsonScratch? owner, StringBuilder sb) {
+    public static void ReleaseWriteSb(JsonScratch? owner, StringBuilder sb) {
         if (owner == null) { return; }
         if (sb.Length > JsonScratch.MaxRetainedWriteBytes) {
             owner.writeSb = null;
@@ -68,6 +91,14 @@ public class JsonScratch {
             sb.Clear();
         }
         owner.writeSbLeased = false;
+    }
+
+    public static byte[] CopySbToBytes(StringBuilder sb) {
+        int n = sb.Length;
+        if (n <= 0) { return new byte[0]; }
+        byte[] bytes = new byte[n];
+        NativeMemory.Copy((nint)bytes, sb.BufferPtr(), n);
+        return bytes;
     }
 
     internal static JsonOutBuffer RentOutBuffer(int hint, int budget, out JsonScratch? owner) {

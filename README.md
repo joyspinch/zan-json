@@ -1,14 +1,15 @@
 # Zan.Json
 
-JSON 契约层（纯 Zan，无原生依赖）。基础 JSON（`JsonValue` / `JsonReader` /
-`JsonSerializer`）在 `src/System/Json/`（或同包统一由 `using Zan.Json;` 提供）；
-本包补上契约层的三块：**JSON Schema 校验**、**JSONPath 查询**、**JSON Patch 变换**。
+纯 Zan 高性能 JSON 核心库与契约层（无原生依赖），统一由 `using Zan.Json;` 提供：
 
-`using Zan.Json;` 按需拉入——基础 JSON 与高级契约统一在此命名空间。
+- **强类型 DTO 编解码（主通道）**：`Json.Serialize<T>` / `Json.SerializeToBytes<T>` / `Json.Deserialize<T>` / `Json.DeserializeBytes<T>` / `Json.Bind<T>`。编译器对符合条件的 DTO、嵌套 DTO 与 `List<T>` 自动生成 AOT 零 Tape 流式编解码器（`IJsonStaticCodec`），同时兼容 `snake_case` / `camelCase` / `PascalCase` 别名、`[JsonProperty]` / `[JsonDefault]` / `[JsonRequired]` / `[JsonIgnore]`，并支持直接从 UTF-8 `byte[]` 零拷贝反序列化。
+- **只读高性能 Tape（`JsonDoc`）**：单遍 SIMD + `Span<byte>` 零拷贝解析，`Parse` / `ParseBytes` / `ParseScoped` / `ParseScopedDeferred`。
+- **可变 DOM 与流式写出（`JsonValue` / `JsonWriter`）**：用于动态修改树或手写流式输出（`JsonReader` 仅作为宽松解析 `ParseLenient` 与显式流式读兼容层保留，不再作为主路径）。
+- **契约层**：`JsonSchema`（draft 2020-12 子集）、`JsonPath` 查询与 `JsonPatch`（RFC 6902）。
 
 ## 实体与动态数据
 
-已知结构使用 `Json.Deserialize<T>` 和 `Json.Serialize<T>`。绑定会复用类型的字段映射，并在解析工作区内填充实体。`JsonWriter.WriteEntity<T>` 使用同一映射，适合在一个对象或数组中直接写入实体。
+已知结构优先使用 `Json.Deserialize<T>` / `Json.DeserializeBytes<T>` 和 `Json.Serialize<T>` / `Json.SerializeToBytes<T>`。`JsonWriter.WriteEntity<T>` 适合在手写外层对象或数组中直接写入实体。
 
 只读动态数据使用 `JsonDoc`。数组可用 `FirstChild`、`NextSibling` 按顺序遍历。对象用 `FirstProperty`、`NextProperty` 遍历属性，`PropertyValue` 读取值槽位，`PropertyName` 返回可独立保存的键名，`PropertyNameView` 返回借用视图。属性枚举保留输入顺序和重复键，键视图只在文档及底层缓冲有效期间使用。修改树时使用 `JsonValue`。
 

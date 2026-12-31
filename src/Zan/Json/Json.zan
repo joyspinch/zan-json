@@ -37,6 +37,37 @@ public partial class Json {
         }
     }
 
+    public static byte[] SerializeToBytes<T>(T obj) {
+        JsonScratch? owner = null;
+        StringBuilder sb = JsonScratch.RentWriteSb(out owner);
+        try {
+            Json.WriteAnyAt<T>(sb, obj, 0);
+            return JsonScratch.CopySbToBytes(sb);
+        } finally {
+            JsonScratch.ReleaseWriteSb(owner, sb);
+        }
+    }
+
+    public static T DeserializeBytes<T>(byte[] data) {
+        if (data == null) {
+            throw new JsonException("JSON buffer cannot be null");
+        }
+        return Json.DeserializeBytes<T>(data, 0, data.Length, null);
+    }
+
+    public static T DeserializeBytes<T>(byte[] data, int offset, int count) {
+        return Json.DeserializeBytes<T>(data, offset, count, null);
+    }
+
+    public static T DeserializeBytes<T>(byte[] data, int offset, int count, JsonParseLimits? limits) {
+        if (data == null || offset < 0 || count < 0 || offset > data.Length || count > data.Length - offset) {
+            throw new JsonException("JSON buffer range out of bounds");
+        }
+        if (limits != null) { limits.CheckLength(count); }
+        string s = count > 0 ? data.ToStr(offset, count) : "";
+        return Json.Deserialize<T>(s, limits);
+    }
+
     public static void WriteFiniteDouble(StringBuilder sb, double d) {
         Json.AppendFiniteDouble(sb, d);
     }

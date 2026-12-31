@@ -209,13 +209,13 @@ class Program {
         v.PutStr("msg", "hello serializer");
         v.PutInt("code", 200);
 
-        string json = JsonSerializer.Serialize(v);
-        JsonValue parsed = JsonSerializer.Deserialize(json);
+        string json = Json.Serialize<JsonValue>(v);
+        JsonValue parsed = JsonValue.Parse(json);
         if (parsed.Str("msg", "") != "hello serializer" || parsed.Int("code", 0) != 200) {
             Console.WriteLine("FAIL: JsonSerializer roundtrip");
         }
 
-        JsonDoc doc = JsonSerializer.DeserializeDoc(json);
+        JsonDoc doc = JsonDoc.Parse(json);
         int codeSlot = doc.Get(doc.root, "code");
         if (doc.IntAt(codeSlot, 0) != 200) {
             Console.WriteLine("FAIL: JsonSerializer doc");

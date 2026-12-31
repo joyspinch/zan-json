@@ -1,28 +1,38 @@
 using System;
+using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.Intrinsics;
+using System.Text;
 
 namespace Zan.Json;
 
-// Zero-tape single-pass streaming reader for flat typed JSON objects.
-// Uses register-backed Span<byte> over immutable UTF-8 string memory to eliminate
-// per-character string header/page probes while keeping zero payload copy.
+// Unified UTF-8 zero-tape streaming cursor & primitives for both AOT static codecs
+// and runtime reflection fast-paths. Operates directly on raw nint memory with
+// NativeMemory.At<byte> / ReadUnaligned and zero Span<byte> wrapper overhead.
 public class JsonDirectReader {
-    private static int SkipWs(nint ptr, Span<byte> sp, int pos, int len) {
+    [AlwaysInline]
+    private static int SkipWsAt(nint ptr, int pos, int len) {
         if (pos >= len) { return pos; }
-        int c0 = sp[pos] & 255;
+        int c0 = (int)NativeMemory.At<byte>(ptr, (long)pos);
         if (c0 != 32 && c0 != 9 && c0 != 10 && c0 != 13) { return pos; }
         pos = pos + 1;
         if (pos >= len) { return pos; }
-        int c1 = sp[pos] & 255;
+        int c1 = (int)NativeMemory.At<byte>(ptr, (long)pos);
         if (c1 != 32 && c1 != 9 && c1 != 10 && c1 != 13) { return pos; }
         return JsonScan.SkipWhitespace(ptr, pos, len);
     }
 
-    private static int ScanPlainString(nint ptr, Span<byte> sp, int pos, int len) {
+    [AlwaysInline]
+    public static int SkipWs(nint ptr, int pos, int len) {
+        return JsonDirectReader.SkipWsAt(ptr, pos, len);
+    }
+
+    private static int ScanPlainString(nint ptr, int pos, int len) {
         int fastLim = len - pos < 16 ? len : pos + 16;
         while (pos < fastLim) {
-            int b = sp[pos] & 255;
-            if (b == 34) { return pos; }
-            if (b < 32 || b == 92) { return -1; }
+            byte b = NativeMemory.At<byte>(ptr, (long)pos);
+            if (b == (byte)34) { return pos; }
+            if (b < (byte)32 || b == (byte)92) { return -1; }
             pos = pos + 1;
         }
         if (pos >= len) { return -1; }
@@ -30,22 +40,22 @@ public class JsonDirectReader {
         return (res >= 0 && res < len) ? res : -1;
     }
 
-    private static int TryParseInt64(Span<byte> sp, int pos, int len, out long value) {
+    private static int TryParseInt64(nint ptr, int pos, int len, out long value) {
         value = 0L;
         if (pos >= len) { return -1; }
         bool neg = false;
-        if ((sp[pos] & 255) == 45) {
+        if (NativeMemory.At<byte>(ptr, (long)pos) == (byte)45) {
             neg = true;
             pos = pos + 1;
             if (pos >= len) { return -1; }
         }
-        int first = (sp[pos] & 255) - 48;
+        int first = (int)NativeMemory.At<byte>(ptr, (long)pos) - 48;
         if (first < 0 || first > 9) { return -1; }
         pos = pos + 1;
         long acc = (long)first;
         if (first == 0) {
             if (pos < len) {
-                int next = sp[pos] & 255;
+                int next = (int)NativeMemory.At<byte>(ptr, (long)pos);
                 if ((next >= 48 && next <= 57) || next == 46 || next == 101 || next == 69) {
                     return -1;
                 }
@@ -54,7 +64,7 @@ public class JsonDirectReader {
         }
         int digits = 1;
         while (pos < len) {
-            int b = sp[pos] & 255;
+            int b = (int)NativeMemory.At<byte>(ptr, (long)pos);
             int d = b - 48;
             if (d < 0 || d > 9) {
                 if (b == 46 || b == 101 || b == 69) { return -1; }
@@ -69,16 +79,16 @@ public class JsonDirectReader {
         return pos;
     }
 
-    private static int TryParseDouble(Span<byte> sp, int pos, int len, out double value) {
+    private static int TryParseDouble(nint ptr, int pos, int len, out double value) {
         value = 0.0;
         if (pos >= len) { return -1; }
         bool neg = false;
-        if ((sp[pos] & 255) == 45) {
+        if (NativeMemory.At<byte>(ptr, (long)pos) == (byte)45) {
             neg = true;
             pos = pos + 1;
             if (pos >= len) { return -1; }
         }
-        int first = (sp[pos] & 255) - 48;
+        int first = (int)NativeMemory.At<byte>(ptr, (long)pos) - 48;
         if (first < 0 || first > 9) { return -1; }
         pos = pos + 1;
         long mant = (long)first;
@@ -86,12 +96,12 @@ public class JsonDirectReader {
         bool roundUp = false;
         if (first == 0) {
             if (pos < len) {
-                int nx = sp[pos] & 255;
+                int nx = (int)NativeMemory.At<byte>(ptr, (long)pos);
                 if (nx >= 48 && nx <= 57) { return -1; }
             }
         } else {
             while (pos < len) {
-                int d = (sp[pos] & 255) - 48;
+                int d = (int)NativeMemory.At<byte>(ptr, (long)pos) - 48;
                 if (d < 0 || d > 9) { break; }
                 if (mant < 100000000000000000L) {
                     mant = mant * 10L + (long)d;
@@ -102,13 +112,13 @@ public class JsonDirectReader {
                 pos = pos + 1;
             }
         }
-        if (pos < len && (sp[pos] & 255) == 46) {
+        if (pos < len && NativeMemory.At<byte>(ptr, (long)pos) == (byte)46) {
             pos = pos + 1;
             if (pos >= len) { return -1; }
-            int fd = (sp[pos] & 255) - 48;
+            int fd = (int)NativeMemory.At<byte>(ptr, (long)pos) - 48;
             if (fd < 0 || fd > 9) { return -1; }
             while (pos < len) {
-                int d = (sp[pos] & 255) - 48;
+                int d = (int)NativeMemory.At<byte>(ptr, (long)pos) - 48;
                 if (d < 0 || d > 9) { break; }
                 if (mant < 100000000000000000L) {
                     mant = mant * 10L + (long)d;
@@ -120,21 +130,21 @@ public class JsonDirectReader {
             }
         }
         if (pos < len) {
-            int ec = sp[pos] & 255;
+            int ec = (int)NativeMemory.At<byte>(ptr, (long)pos);
             if (ec == 101 || ec == 69) {
                 pos = pos + 1;
                 bool eneg = false;
                 if (pos < len) {
-                    int sc = sp[pos] & 255;
+                    int sc = (int)NativeMemory.At<byte>(ptr, (long)pos);
                     if (sc == 45) { eneg = true; pos = pos + 1; }
                     else if (sc == 43) { pos = pos + 1; }
                 }
                 if (pos >= len) { return -1; }
-                int ed = (sp[pos] & 255) - 48;
+                int ed = (int)NativeMemory.At<byte>(ptr, (long)pos) - 48;
                 if (ed < 0 || ed > 9) { return -1; }
                 int ex = 0;
                 while (pos < len) {
-                    int d = (sp[pos] & 255) - 48;
+                    int d = (int)NativeMemory.At<byte>(ptr, (long)pos) - 48;
                     if (d < 0 || d > 9) { break; }
                     if (ex < 100000000) { ex = ex * 10 + d; }
                     pos = pos + 1;
@@ -160,324 +170,1081 @@ public class JsonDirectReader {
         return pos;
     }
 
-    private static int TrySkipScalar(nint ptr, Span<byte> sp, int pos, int len) {
+    private static int TrySkipScalar(nint ptr, int pos, int len) {
         if (pos >= len) { return -1; }
-        int c = sp[pos] & 255;
+        int c = (int)NativeMemory.At<byte>(ptr, (long)pos);
         if (c == 34) {
-            int end = JsonDirectReader.ScanPlainString(ptr, sp, pos + 1, len);
+            int end = JsonDirectReader.ScanPlainString(ptr, pos + 1, len);
             return end < 0 ? -1 : end + 1;
         }
         if (c == 116) {
-            if (pos + 4 <= len && (sp[pos + 1] & 255) == 114 && (sp[pos + 2] & 255) == 117 && (sp[pos + 3] & 255) == 101) {
+            if (pos + 4 <= len && NativeMemory.ReadUnaligned<uint>(ptr + (nint)pos) == 0x65757274U) {
                 return pos + 4;
             }
             return -1;
         }
         if (c == 102) {
-            if (pos + 5 <= len && (sp[pos + 1] & 255) == 97 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 115 && (sp[pos + 4] & 255) == 101) {
+            if (pos + 5 <= len && NativeMemory.ReadUnaligned<uint>(ptr + (nint)pos) == 0x736C6166U && NativeMemory.At<byte>(ptr, (long)(pos + 4)) == (byte)101) {
                 return pos + 5;
             }
             return -1;
         }
         if (c == 110) {
-            if (pos + 4 <= len && (sp[pos + 1] & 255) == 117 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 108) {
+            if (pos + 4 <= len && NativeMemory.ReadUnaligned<uint>(ptr + (nint)pos) == 0x6C6C756EU) {
                 return pos + 4;
             }
             return -1;
         }
         if (c == 45 || (c >= 48 && c <= 57)) {
             double ignored = 0.0;
-            return JsonDirectReader.TryParseDouble(sp, pos, len, out ignored);
+            return JsonDirectReader.TryParseDouble(ptr, pos, len, out ignored);
         }
         return -1;
     }
 
-    // ---- Public zero-tape primitives for compile-time static DTO codecs ----
+    // ---- Public UTF-8 streaming cursor primitives for AOT static codecs ----
 
-    public static int DirectOpenObject(string json, out int len) {
-        if (json == null || JsonDoc.MaxDepth < 1) {
-            len = 0;
-            return -1;
+    [AlwaysInline]
+    public static bool ReadNull(nint ptr, int len, ref int pos) {
+        int p = pos;
+        if (p + 4 > len) { return false; }
+        if (NativeMemory.ReadUnaligned<uint>(ptr + (nint)p) == 0x6C6C756EU) {
+            pos = p + 4;
+            return true;
         }
-        int n = json.Length;
-        len = n;
-        if (n < 2) { return -1; }
-        nint ptr = (nint)json;
-        Span<byte> sp = new Span<byte>(ptr, n);
-        int pos = 0;
-        if ((sp[0] & 255) != 123) {
-            pos = JsonDirectReader.SkipWs(ptr, sp, 0, n);
-            if (pos >= n || (sp[pos] & 255) != 123) { return -1; }
-        }
-        pos = pos + 1;
-        if (pos < n) {
-            int c0 = sp[pos] & 255;
-            if (c0 == 32 || c0 == 9 || c0 == 10 || c0 == 13) {
-                pos = JsonDirectReader.SkipWs(ptr, sp, pos, n);
-            }
-        }
-        return pos < n ? pos : -1;
+        return false;
     }
 
-    public static int DirectReadKey(string json, int pos, int len, out int kStart, out int kLen) {
-        nint ptr = (nint)json;
-        Span<byte> sp = new Span<byte>(ptr, len);
-        if (pos >= len || (sp[pos] & 255) != 34) {
-            kStart = 0;
-            kLen = 0;
-            return -1;
+    [AlwaysInline]
+    public static bool OpenObject(nint ptr, int len, ref int pos) {
+        if (ptr == (nint)0 || len - pos < 2 || JsonDoc.MaxDepth < 1) { return false; }
+        int p = pos;
+        if (NativeMemory.At<byte>(ptr, (long)p) != (byte)123) {
+            p = JsonDirectReader.SkipWsAt(ptr, p, len);
+            if (p >= len || NativeMemory.At<byte>(ptr, (long)p) != (byte)123) { return false; }
         }
-        int ks = pos + 1;
-        int ke = JsonDirectReader.ScanPlainString(ptr, sp, ks, len);
-        if (ke < 0) {
-            kStart = 0;
-            kLen = 0;
-            return -1;
+        p = p + 1;
+        if (p < len && NativeMemory.At<byte>(ptr, (long)p) <= (byte)32) {
+            p = JsonDirectReader.SkipWsAt(ptr, p, len);
         }
+        if (p >= len) { return false; }
+        pos = p;
+        return true;
+    }
+
+    [AlwaysInline]
+    public static bool OpenArray(nint ptr, int len, ref int pos) {
+        if (ptr == (nint)0 || len - pos < 2 || JsonDoc.MaxDepth < 1) { return false; }
+        int p = pos;
+        if (NativeMemory.At<byte>(ptr, (long)p) != (byte)91) {
+            p = JsonDirectReader.SkipWsAt(ptr, p, len);
+            if (p >= len || NativeMemory.At<byte>(ptr, (long)p) != (byte)91) { return false; }
+        }
+        p = p + 1;
+        if (p < len && NativeMemory.At<byte>(ptr, (long)p) <= (byte)32) {
+            p = JsonDirectReader.SkipWsAt(ptr, p, len);
+        }
+        if (p >= len) { return false; }
+        pos = p;
+        return true;
+    }
+
+    [AlwaysInline]
+    public static bool TryCloseByte(nint ptr, int len, ref int pos, int closeByte) {
+        if (pos >= len) { return false; }
+        if ((int)NativeMemory.At<byte>(ptr, (long)pos) == closeByte) {
+            pos = pos + 1;
+            return true;
+        }
+        return false;
+    }
+
+    [AlwaysInline]
+    public static bool ReadKey(nint ptr, int len, ref int pos, out int kStart, out int kLen) {
+        kStart = 0;
+        kLen = 0;
+        int p = pos;
+        if (p >= len) { return false; }
+        if (NativeMemory.At<byte>(ptr, (long)p) != (byte)34) { return false; }
+        int ks = p + 1;
+        int ke = JsonDirectReader.ScanPlainString(ptr, ks, len);
+        if (ke < 0) { return false; }
         kStart = ks;
         kLen = ke - ks;
-        pos = ke + 1;
-        if (pos < len && (sp[pos] & 255) != 58) {
-            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+        p = ke + 1;
+        if (p < len && NativeMemory.At<byte>(ptr, (long)p) != (byte)58) {
+            p = JsonDirectReader.SkipWsAt(ptr, p, len);
         }
-        if (pos >= len || (sp[pos] & 255) != 58) { return -1; }
-        pos = pos + 1;
-        if (pos < len) {
-            int cw = sp[pos] & 255;
-            if (cw == 32 || cw == 9 || cw == 10 || cw == 13) {
-                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-            }
+        if (p >= len || NativeMemory.At<byte>(ptr, (long)p) != (byte)58) { return false; }
+        p = p + 1;
+        if (p < len && NativeMemory.At<byte>(ptr, (long)p) <= (byte)32) {
+            p = JsonDirectReader.SkipWsAt(ptr, p, len);
         }
-        return pos < len ? pos : -1;
+        if (p >= len) { return false; }
+        pos = p;
+        return true;
     }
 
-    public static bool DirectKeyEquals(string json, int kStart, int kLen, string expected) {
+    [AlwaysInline]
+    public static bool KeyEqualsPtr(nint ptr, int kStart, int kLen, string expected) {
         if (expected == null || kLen != expected.Length) { return false; }
-        return kLen == 0 || Buffer.SequenceEqual(json, kStart, expected, 0, kLen);
+        if (kLen == 0) { return true; }
+        nint a = ptr + (nint)kStart;
+        nint b = (nint)expected;
+        int i = 0;
+        while (i + 8 <= kLen) {
+            if (NativeMemory.ReadUnaligned<ulong>(a + (nint)i) != NativeMemory.ReadUnaligned<ulong>(b + (nint)i)) { return false; }
+            i = i + 8;
+        }
+        if (i + 4 <= kLen) {
+            if (NativeMemory.ReadUnaligned<uint>(a + (nint)i) != NativeMemory.ReadUnaligned<uint>(b + (nint)i)) { return false; }
+            i = i + 4;
+        }
+        while (i < kLen) {
+            if (NativeMemory.At<byte>(a, (long)i) != NativeMemory.At<byte>(b, (long)i)) { return false; }
+            i = i + 1;
+        }
+        return true;
     }
 
-    public static int DirectTryNull(string json, int pos, int len) {
-        if (pos >= len) { return -1; }
-        Span<byte> sp = new Span<byte>((nint)json, len);
-        if ((sp[pos] & 255) != 110) { return 0; }
-        if (pos + 4 <= len && (sp[pos + 1] & 255) == 117 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 108) {
-            return pos + 4;
+    [AlwaysInline]
+    public static int TryNull(nint ptr, int len, ref int pos) {
+        int p = pos;
+        if (p >= len) { return -1; }
+        if (NativeMemory.At<byte>(ptr, (long)p) != (byte)110) { return 0; }
+        if (p + 4 <= len && NativeMemory.ReadUnaligned<uint>(ptr + (nint)p) == 0x6C6C756EU) {
+            pos = p + 4;
+            return 1;
         }
         return -1;
     }
 
-    public static int DirectReadString(string json, int pos, int len, out string val) {
+    private static int Hex4Ptr(nint ptr, int at, int len) {
+        if (at + 4 > len) { return -1; }
+        int acc = 0;
+        for (int i = 0; i < 4; i = i + 1) {
+            int d = Encoding.HexDigit((int)NativeMemory.At<byte>(ptr, (long)(at + i)));
+            if (d < 0) { return -1; }
+            acc = (acc << 4) | d;
+        }
+        return acc;
+    }
+
+    [Cold]
+    private static bool ReadEscapedStringAt(nint ptr, int len, int start, int firstEsc, ref int pos, out string val) {
         val = "";
-        nint ptr = (nint)json;
-        Span<byte> sp = new Span<byte>(ptr, len);
-        if (pos >= len || (sp[pos] & 255) != 34) { return -1; }
-        int vs = pos + 1;
-        int ve = JsonDirectReader.ScanPlainString(ptr, sp, vs, len);
-        if (ve < 0) { return -1; }
-        val = ve == vs ? "" : json.Substring(vs, ve - vs);
-        return ve + 1;
+        StringBuilder sb = JsonScratch.GetEscapeSb();
+        if (firstEsc > start) {
+            sb.Append(new StringView(ptr + (nint)start, firstEsc - start));
+        }
+        int p = firstEsc;
+        while (p < len) {
+            int c = (int)NativeMemory.At<byte>(ptr, (long)p);
+            if (c == 34) {
+                val = sb.ToString();
+                JsonScratch.ReleaseEscapeSb(sb);
+                pos = p + 1;
+                return true;
+            }
+            if (c < 32) {
+                JsonScratch.ReleaseEscapeSb(sb);
+                return false;
+            }
+            if (c != 92) {
+                int scan = JsonScan.StringEndStrict(ptr, p, len);
+                int stop = scan < 0 ? (-1 - scan) : scan;
+                if (stop <= p) {
+                    JsonScratch.ReleaseEscapeSb(sb);
+                    return false;
+                }
+                sb.Append(new StringView(ptr + (nint)p, stop - p));
+                p = stop;
+                continue;
+            }
+            if (p + 1 >= len) {
+                JsonScratch.ReleaseEscapeSb(sb);
+                return false;
+            }
+            int nextC = (int)NativeMemory.At<byte>(ptr, (long)(p + 1));
+            if (!JsonDirectReader.AppendEscapeToken(sb, ptr, len, nextC, ref p)) {
+                JsonScratch.ReleaseEscapeSb(sb);
+                return false;
+            }
+        }
+        JsonScratch.ReleaseEscapeSb(sb);
+        return false;
     }
 
-    public static int DirectReadInt64(string json, int pos, int len, out long val) {
-        Span<byte> sp = new Span<byte>((nint)json, len);
-        return JsonDirectReader.TryParseInt64(sp, pos, len, out val);
+    private static bool AppendEscapeToken(StringBuilder sb, nint ptr, int len, int nextC, ref int p) {
+        if (nextC == 110) { sb.Append("\n"); p = p + 2; return true; }
+        if (nextC == 116) { sb.Append("\t"); p = p + 2; return true; }
+        if (nextC == 114) { sb.Append("\r"); p = p + 2; return true; }
+        if (nextC == 34) { sb.Append("\""); p = p + 2; return true; }
+        if (nextC == 92) { sb.Append("\\"); p = p + 2; return true; }
+        if (nextC == 47) { sb.Append("/"); p = p + 2; return true; }
+        if (nextC == 98) { sb.Append("\u0008"); p = p + 2; return true; }
+        if (nextC == 102) { sb.Append("\u000c"); p = p + 2; return true; }
+        if (nextC != 117) { return false; }
+        int cp = JsonDirectReader.Hex4Ptr(ptr, p + 2, len);
+        if (cp < 0) { return false; }
+        p = p + 6;
+        if (cp >= 55296 && cp <= 56319 && p + 5 < len
+            && NativeMemory.At<byte>(ptr, (long)p) == (byte)92
+            && NativeMemory.At<byte>(ptr, (long)(p + 1)) == (byte)117) {
+            int lo = JsonDirectReader.Hex4Ptr(ptr, p + 2, len);
+            if (lo >= 56320 && lo <= 57343) {
+                cp = 65536 + ((cp - 55296) << 10) + (lo - 56320);
+                p = p + 6;
+            }
+        }
+        sb.Append(Encoding.Utf8FromCodePoint(cp));
+        return true;
     }
 
-    public static int DirectReadDouble(string json, int pos, int len, out double val) {
-        Span<byte> sp = new Span<byte>((nint)json, len);
-        return JsonDirectReader.TryParseDouble(sp, pos, len, out val);
+    [AlwaysInline]
+    public static bool ReadString(string? src, nint ptr, int len, ref int pos, out string val) {
+        int p = pos;
+        if (p >= len || NativeMemory.At<byte>(ptr, (long)p) != (byte)34) {
+            val = "";
+            return false;
+        }
+        int vs = p + 1;
+        int i = vs;
+        while (i + 8 <= len) {
+            ulong w = NativeMemory.ReadUnaligned<ulong>(ptr + (nint)i);
+            ulong m = 0UL;
+            unchecked {
+                ulong hasCtrl = (w - 0x2020202020202020UL) & ~w & 0x8080808080808080UL;
+                ulong xq = w ^ 0x2222222222222222UL;
+                ulong hasQ = (xq - 0x0101010101010101UL) & ~xq & 0x8080808080808080UL;
+                ulong xe = w ^ 0x5C5C5C5C5C5C5C5CUL;
+                ulong hasE = (xe - 0x0101010101010101UL) & ~xe & 0x8080808080808080UL;
+                m = hasCtrl | hasQ | hasE;
+            }
+            if (m != 0UL) {
+                int hit = i + (BitOperations.TrailingZeroCount(m) >> 3);
+                byte hb = NativeMemory.At<byte>(ptr, (long)hit);
+                if (hb == (byte)34) {
+                    int vlen = hit - vs;
+                    val = vlen == 0 ? "" : StringBuilder.AllocStringFromPtr(ptr + (nint)vs, vlen);
+                    pos = hit + 1;
+                    return true;
+                }
+                if (hb == (byte)92) {
+                    return JsonDirectReader.ReadEscapedStringAt(ptr, len, vs, hit, ref pos, out val);
+                }
+                val = "";
+                return false;
+            }
+            i = i + 8;
+        }
+        while (i < len) {
+            byte b = NativeMemory.At<byte>(ptr, (long)i);
+            if (b == (byte)34) {
+                int vlen = i - vs;
+                val = vlen == 0 ? "" : StringBuilder.AllocStringFromPtr(ptr + (nint)vs, vlen);
+                pos = i + 1;
+                return true;
+            }
+            if (b == (byte)92) {
+                return JsonDirectReader.ReadEscapedStringAt(ptr, len, vs, i, ref pos, out val);
+            }
+            if (b < (byte)32) { val = ""; return false; }
+            i = i + 1;
+        }
+        val = "";
+        return false;
     }
 
-    public static int DirectReadBool(string json, int pos, int len, out bool val) {
+    [AlwaysInline]
+    public static bool ReadInt64(nint ptr, int len, ref int pos, out long val) {
+        int p = pos;
+        if (p >= len) { val = 0L; return false; }
+        bool neg = false;
+        byte b0 = NativeMemory.At<byte>(ptr, (long)p);
+        if (b0 == (byte)45) {
+            neg = true;
+            p = p + 1;
+            if (p >= len) { val = 0L; return false; }
+            b0 = NativeMemory.At<byte>(ptr, (long)p);
+        }
+        uint first = 0U;
+        unchecked { first = (uint)b0 - 48U; }
+        if (first > 9U) { val = 0L; return false; }
+        p = p + 1;
+        if (first == 0U) {
+            if (p < len) {
+                byte nx = NativeMemory.At<byte>(ptr, (long)p);
+                uint nd = 0U;
+                unchecked { nd = (uint)nx - 48U; }
+                if (nd <= 9U || nx == (byte)46 || nx == (byte)101 || nx == (byte)69) {
+                    val = 0L;
+                    return false;
+                }
+            }
+            val = 0L;
+            pos = p;
+            return true;
+        }
+        long acc = (long)first;
+        int start = p;
+        while (p < len) {
+            byte bc = NativeMemory.At<byte>(ptr, (long)p);
+            uint d = 0U;
+            unchecked { d = (uint)bc - 48U; }
+            if (d > 9U) {
+                if (bc == (byte)46 || bc == (byte)101 || bc == (byte)69) { val = 0L; return false; }
+                break;
+            }
+            if (p - start >= 17) { val = 0L; return false; }
+            acc = acc * 10L + (long)d;
+            p = p + 1;
+        }
+        val = neg ? (0L - acc) : acc;
+        pos = p;
+        return true;
+    }
+
+    [AlwaysInline]
+    public static bool ReadDouble(nint ptr, int len, ref int pos, out double val) {
+        int p = pos;
+        if (p >= len) { val = 0.0; return false; }
+        bool neg = false;
+        byte b0 = NativeMemory.At<byte>(ptr, (long)p);
+        if (b0 == (byte)45) {
+            neg = true;
+            p = p + 1;
+            if (p >= len) { val = 0.0; return false; }
+            b0 = NativeMemory.At<byte>(ptr, (long)p);
+        }
+        uint first = 0U;
+        unchecked { first = (uint)b0 - 48U; }
+        if (first > 9U) { val = 0.0; return false; }
+        p = p + 1;
+        long mant = (long)first;
+        int digits = 1;
+        if (first == 0U) {
+            if (p < len) {
+                uint nd = 0U;
+                unchecked { nd = (uint)NativeMemory.At<byte>(ptr, (long)p) - 48U; }
+                if (nd <= 9U) { val = 0.0; return false; }
+            }
+        } else {
+            while (p < len) {
+                uint d = 0U;
+                unchecked { d = (uint)NativeMemory.At<byte>(ptr, (long)p) - 48U; }
+                if (d > 9U) { break; }
+                if (digits >= 15) {
+                    int nextSlow = JsonDirectReader.TryParseDouble(ptr, pos, len, out val);
+                    if (nextSlow < 0) { return false; }
+                    pos = nextSlow;
+                    return true;
+                }
+                mant = mant * 10L + (long)d;
+                digits = digits + 1;
+                p = p + 1;
+            }
+        }
+        int frac = 0;
+        if (p < len && NativeMemory.At<byte>(ptr, (long)p) == (byte)46) {
+            p = p + 1;
+            if (p >= len) { val = 0.0; return false; }
+            uint fd = 0U;
+            unchecked { fd = (uint)NativeMemory.At<byte>(ptr, (long)p) - 48U; }
+            if (fd > 9U) { val = 0.0; return false; }
+            mant = mant * 10L + (long)fd;
+            digits = digits + 1;
+            frac = 1;
+            p = p + 1;
+            while (p < len) {
+                uint d = 0U;
+                unchecked { d = (uint)NativeMemory.At<byte>(ptr, (long)p) - 48U; }
+                if (d > 9U) { break; }
+                if (digits >= 15) {
+                    int nextSlow = JsonDirectReader.TryParseDouble(ptr, pos, len, out val);
+                    if (nextSlow < 0) { return false; }
+                    pos = nextSlow;
+                    return true;
+                }
+                mant = mant * 10L + (long)d;
+                digits = digits + 1;
+                frac = frac + 1;
+                p = p + 1;
+            }
+        }
+        if (p < len) {
+            byte ec = NativeMemory.At<byte>(ptr, (long)p);
+            if (ec == (byte)101 || ec == (byte)69) {
+                int nextSlow = JsonDirectReader.TryParseDouble(ptr, pos, len, out val);
+                if (nextSlow < 0) { return false; }
+                pos = nextSlow;
+                return true;
+            }
+        }
+        double v = (double)mant;
+        if (frac > 0) {
+            v = v / NativeMemory.At<double>((nint)JsonScan.Pow10Tab, (long)frac);
+        }
+        val = neg ? (v == 0.0 ? -0.0 : (0.0 - v)) : v;
+        pos = p;
+        return true;
+    }
+
+    [AlwaysInline]
+    public static bool ReadBool(nint ptr, int len, ref int pos, out bool val) {
         val = false;
-        if (pos >= len) { return -1; }
-        Span<byte> sp = new Span<byte>((nint)json, len);
-        int vc = sp[pos] & 255;
-        if (vc == 116 && pos + 4 <= len && (sp[pos + 1] & 255) == 114 && (sp[pos + 2] & 255) == 117 && (sp[pos + 3] & 255) == 101) {
+        int p = pos;
+        if (p >= len) { return false; }
+        byte vc = NativeMemory.At<byte>(ptr, (long)p);
+        if (vc == (byte)116 && p + 4 <= len && NativeMemory.ReadUnaligned<uint>(ptr + (nint)p) == 0x65757274U) {
             val = true;
-            return pos + 4;
+            pos = p + 4;
+            return true;
         }
-        if (vc == 102 && pos + 5 <= len && (sp[pos + 1] & 255) == 97 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 115 && (sp[pos + 4] & 255) == 101) {
+        if (vc == (byte)102 && p + 5 <= len && NativeMemory.ReadUnaligned<uint>(ptr + (nint)p) == 0x736C6166U && NativeMemory.At<byte>(ptr, (long)(p + 4)) == (byte)101) {
             val = false;
-            return pos + 5;
+            pos = p + 5;
+            return true;
         }
-        return -1;
+        return false;
     }
 
-    public static int DirectSkipScalar(string json, int pos, int len) {
-        nint ptr = (nint)json;
-        Span<byte> sp = new Span<byte>(ptr, len);
-        return JsonDirectReader.TrySkipScalar(ptr, sp, pos, len);
+    // ---- Fast AOT serialization helpers ----
+
+    [AlwaysInline]
+    private static bool HasJsonSpecial8(ulong w) {
+        unchecked {
+            ulong hasCtrl = (w - 0x2020202020202020UL) & ~w & 0x8080808080808080UL;
+            ulong xq = w ^ 0x2222222222222222UL;
+            ulong hasQ = (xq - 0x0101010101010101UL) & ~xq & 0x8080808080808080UL;
+            ulong xe = w ^ 0x5C5C5C5C5C5C5C5CUL;
+            ulong hasE = (xe - 0x0101010101010101UL) & ~xe & 0x8080808080808080UL;
+            return (hasCtrl | hasQ | hasE) != 0UL;
+        }
     }
 
-    public static int DirectNextPropOrEnd(string json, int pos, int len, out bool done) {
-        done = false;
-        nint ptr = (nint)json;
-        Span<byte> sp = new Span<byte>(ptr, len);
-        if (pos < len) {
-            int s0 = sp[pos] & 255;
-            if (s0 != 44 && s0 != 125) {
-                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+    [NoInline]
+    private static void WriteQuotedStringSlow(StringBuilder sb, string s) {
+        int n = s.Length;
+        nint sp = (nint)s;
+        int i = 0;
+        if (n >= 16) {
+            Vector128 quote = Vector128.Create((byte)34);
+            Vector128 escape = Vector128.Create((byte)92);
+            Vector128 highBits = Vector128.Create((byte)0xE0);
+            while (i + 16 <= n) {
+                Vector128 chunk = Vector128.Load(sp + (nint)i);
+                Vector128 special = Vector128.Or(Vector128.Equals(chunk, quote), Vector128.Equals(chunk, escape));
+                Vector128 control = Vector128.Equals(Vector128.And(chunk, highBits), Vector128.Zero);
+                Vector128 matched = Vector128.Or(special, control);
+                if (matched.Low != 0L || matched.High != 0L) {
+                    sb.Append("\"");
+                    Encoding.JsonEscapeTo(sb, s);
+                    sb.Append("\"");
+                    return;
+                }
+                i = i + 16;
             }
         }
-        if (pos >= len) { return -1; }
-        int sep = sp[pos] & 255;
-        if (sep == 44) {
+        while (i < n) {
+            byte b = NativeMemory.At<byte>(sp, (long)i);
+            if (b < (byte)32 || b == (byte)34 || b == (byte)92) {
+                sb.Append("\"");
+                Encoding.JsonEscapeTo(sb, s);
+                sb.Append("\"");
+                return;
+            }
+            i = i + 1;
+        }
+        sb.Ensure(n + 2);
+        sb.AppendPreByte((byte)34);
+        sb.AppendPreStr(s);
+        sb.AppendPreByte((byte)34);
+    }
+
+    [AlwaysInline]
+    public static void WriteQuotedString(StringBuilder sb, string? s) {
+        if (s == null) {
+            sb.Ensure(4);
+            sb.AppendPreU32(0x6C6C756EU);
+            return;
+        }
+        int n = s.Length;
+        if (n == 0) {
+            sb.Ensure(2);
+            sb.AppendPreU16((ushort)0x2222);
+            return;
+        }
+        if (n <= 16) {
+            nint sp = (nint)s;
+            if (n >= 8) {
+                ulong w0 = NativeMemory.ReadUnaligned<ulong>(sp);
+                ulong w1 = NativeMemory.ReadUnaligned<ulong>(sp + (nint)(n - 8));
+                if (JsonDirectReader.HasJsonSpecial8(w0) || JsonDirectReader.HasJsonSpecial8(w1)) {
+                    sb.Append("\"");
+                    Encoding.JsonEscapeTo(sb, s);
+                    sb.Append("\"");
+                    return;
+                }
+                sb.Ensure(n + 2);
+                int p = sb.Length;
+                nint dst = sb.BufferPtr() + (nint)p;
+                NativeMemory.At<byte>(dst, 0L) = (byte)34;
+                NativeMemory.WriteUnaligned<ulong>(dst + (nint)1, w0);
+                NativeMemory.WriteUnaligned<ulong>(dst + (nint)(n - 7), w1);
+                NativeMemory.At<byte>(dst, (long)(n + 1)) = (byte)34;
+                sb.SetLength(p + n + 2);
+                return;
+            }
+            sb.Ensure(n + 2);
+            int p7 = sb.Length;
+            nint dst7 = sb.BufferPtr() + (nint)p7;
+            NativeMemory.At<byte>(dst7, 0L) = (byte)34;
+            for (int i = 0; i < n; i = i + 1) {
+                byte b = NativeMemory.At<byte>(sp, (long)i);
+                if (b < (byte)32 || b == (byte)34 || b == (byte)92) {
+                    sb.Append("\"");
+                    Encoding.JsonEscapeTo(sb, s);
+                    sb.Append("\"");
+                    return;
+                }
+                NativeMemory.At<byte>(dst7, (long)(i + 1)) = b;
+            }
+            NativeMemory.At<byte>(dst7, (long)(n + 1)) = (byte)34;
+            sb.SetLength(p7 + n + 2);
+            return;
+        }
+        JsonDirectReader.WriteQuotedStringSlow(sb, s);
+    }
+
+    [AlwaysInline]
+    public static void WriteFiniteDoublePre(StringBuilder sb, double d) {
+        if (Double.IsNaN(d) || Double.IsInfinity(d)) {
+            sb.AppendPreU32(0x6C6C756EU);
+            return;
+        }
+        sb.AppendPreF64(d);
+    }
+
+    private static bool SkipStringStrict(nint ptr, int len, ref int pos) {
+        int p = pos + 1;
+        while (p < len) {
+            int scan = JsonScan.StringEndStrict(ptr, p, len);
+            if (scan >= 0 && scan < len) {
+                pos = scan + 1;
+                return true;
+            }
+            if (scan >= len) { return false; }
+            int esc = -1 - scan;
+            if (NativeMemory.At<byte>(ptr, (long)esc) != (byte)92 || esc + 1 >= len) { return false; }
+            int code = (int)NativeMemory.At<byte>(ptr, (long)(esc + 1));
+            if (code == 117) {
+                if (JsonDirectReader.Hex4Ptr(ptr, esc + 2, len) < 0) { return false; }
+                p = esc + 6;
+            } else if (code == 34 || code == 92 || code == 47 || code == 98 || code == 102 || code == 110 || code == 114 || code == 116) {
+                p = esc + 2;
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    public static bool SkipValue(nint ptr, int len, ref int pos, int depth) {
+        if (depth > JsonDoc.MaxDepth || pos >= len) { return false; }
+        int c = (int)NativeMemory.At<byte>(ptr, (long)pos);
+        if (c == 34) { return JsonDirectReader.SkipStringStrict(ptr, len, ref pos); }
+        if (c == 123) { return JsonDirectReader.SkipObject(ptr, len, ref pos, depth); }
+        if (c == 91) { return JsonDirectReader.SkipArray(ptr, len, ref pos, depth); }
+        int next = JsonDirectReader.TrySkipScalar(ptr, pos, len);
+        if (next < 0) { return false; }
+        pos = next;
+        return true;
+    }
+
+    private static bool SkipObject(nint ptr, int len, ref int pos, int depth) {
+        pos = pos + 1;
+        if (pos < len && NativeMemory.At<byte>(ptr, (long)pos) <= (byte)32) { pos = JsonDirectReader.SkipWsAt(ptr, pos, len); }
+        if (pos >= len) { return false; }
+        if (NativeMemory.At<byte>(ptr, (long)pos) == (byte)125) { pos = pos + 1; return true; }
+        while (true) {
+            if (pos >= len || NativeMemory.At<byte>(ptr, (long)pos) != (byte)34) { return false; }
+            if (!JsonDirectReader.SkipStringStrict(ptr, len, ref pos)) { return false; }
+            if (pos < len && NativeMemory.At<byte>(ptr, (long)pos) != (byte)58) { pos = JsonDirectReader.SkipWsAt(ptr, pos, len); }
+            if (pos >= len || NativeMemory.At<byte>(ptr, (long)pos) != (byte)58) { return false; }
             pos = pos + 1;
-            if (pos < len && (sp[pos] & 255) != 34) {
-                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-            }
-            return pos < len ? pos : -1;
+            if (pos < len && NativeMemory.At<byte>(ptr, (long)pos) <= (byte)32) { pos = JsonDirectReader.SkipWsAt(ptr, pos, len); }
+            if (!JsonDirectReader.SkipValue(ptr, len, ref pos, depth + 1)) { return false; }
+            bool done = false;
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 125, out done)) { return false; }
+            if (done) { return true; }
         }
-        if (sep == 125) {
-            done = true;
-            return pos + 1;
-        }
-        return -1;
     }
 
-    public static bool DirectCheckEof(string json, int pos, int len) {
+    private static bool SkipArray(nint ptr, int len, ref int pos, int depth) {
+        pos = pos + 1;
+        if (pos < len && NativeMemory.At<byte>(ptr, (long)pos) <= (byte)32) { pos = JsonDirectReader.SkipWsAt(ptr, pos, len); }
+        if (pos >= len) { return false; }
+        if (NativeMemory.At<byte>(ptr, (long)pos) == (byte)93) { pos = pos + 1; return true; }
+        while (true) {
+            if (!JsonDirectReader.SkipValue(ptr, len, ref pos, depth + 1)) { return false; }
+            bool done = false;
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 93, out done)) { return false; }
+            if (done) { return true; }
+        }
+    }
+
+    [AlwaysInline]
+    public static bool NextElemOrEnd(nint ptr, int len, ref int pos, int closeByte, out bool done) {
+        done = false;
+        int p = pos;
+        if (p < len) {
+            int s0 = (int)NativeMemory.At<byte>(ptr, (long)p);
+            if (s0 != 44 && s0 != closeByte) {
+                p = JsonDirectReader.SkipWsAt(ptr, p, len);
+            }
+        }
+        if (p >= len) { return false; }
+        int sep = (int)NativeMemory.At<byte>(ptr, (long)p);
+        if (sep == 44) {
+            p = p + 1;
+            if (p < len && NativeMemory.At<byte>(ptr, (long)p) <= (byte)32) {
+                p = JsonDirectReader.SkipWsAt(ptr, p, len);
+            }
+            if (p >= len) { return false; }
+            pos = p;
+            return true;
+        }
+        if (sep == closeByte) {
+            done = true;
+            pos = p + 1;
+            return true;
+        }
+        return false;
+    }
+
+    [AlwaysInline]
+    public static bool CheckEof(nint ptr, int len, int pos) {
         if (pos < len) {
-            nint ptr = (nint)json;
-            Span<byte> sp = new Span<byte>(ptr, len);
-            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+            pos = JsonDirectReader.SkipWsAt(ptr, pos, len);
         }
         return pos == len;
     }
 
-    private static int TryReadObjectAt(string json, nint ptr, Span<byte> sp, int pos, int len, TypeInfo ti, JsonTypeMapping mapping, out object? result) {
-        result = null;
-        if (pos >= len || (sp[pos] & 255) != 123) { return -1; }
-        pos = pos + 1;
-        if (pos < len) {
-            int c0 = sp[pos] & 255;
-            if (c0 == 32 || c0 == 9 || c0 == 10 || c0 == 13) {
-                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+    // ---- Zero-tape scalar List<T> streaming readers & writers ----
+
+    public static bool ReadStringList(string? src, nint ptr, int len, ref int pos, out List<string>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenArray(ptr, len, ref pos)) { return false; }
+        List<string> list = new List<string>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 93)) { val = list; return true; }
+        bool done = false;
+        while (!done) {
+            int np = JsonDirectReader.TryNull(ptr, len, ref pos);
+            if (np != 0) { return false; }
+            string s = "";
+            if (!JsonDirectReader.ReadString(src, ptr, len, ref pos, out s)) { return false; }
+            list.Add(s);
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 93, out done)) { return false; }
+        }
+        val = list;
+        return true;
+    }
+
+    public static bool ReadIntList(nint ptr, int len, ref int pos, out List<int>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenArray(ptr, len, ref pos)) { return false; }
+        List<int> list = new List<int>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 93)) { val = list; return true; }
+        bool done = false;
+        while (!done) {
+            long lv = 0L;
+            if (!JsonDirectReader.ReadInt64(ptr, len, ref pos, out lv)) { return false; }
+            list.Add((int)lv);
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 93, out done)) { return false; }
+        }
+        val = list;
+        return true;
+    }
+
+    public static bool ReadLongList(nint ptr, int len, ref int pos, out List<long>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenArray(ptr, len, ref pos)) { return false; }
+        List<long> list = new List<long>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 93)) { val = list; return true; }
+        bool done = false;
+        while (!done) {
+            long lv = 0L;
+            if (!JsonDirectReader.ReadInt64(ptr, len, ref pos, out lv)) { return false; }
+            list.Add(lv);
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 93, out done)) { return false; }
+        }
+        val = list;
+        return true;
+    }
+
+    public static bool ReadDoubleList(nint ptr, int len, ref int pos, out List<double>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenArray(ptr, len, ref pos)) { return false; }
+        List<double> list = new List<double>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 93)) { val = list; return true; }
+        bool done = false;
+        while (!done) {
+            double dv = 0.0;
+            if (!JsonDirectReader.ReadDouble(ptr, len, ref pos, out dv)) { return false; }
+            list.Add(dv);
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 93, out done)) { return false; }
+        }
+        val = list;
+        return true;
+    }
+
+    public static bool ReadBoolList(nint ptr, int len, ref int pos, out List<bool>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenArray(ptr, len, ref pos)) { return false; }
+        List<bool> list = new List<bool>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 93)) { val = list; return true; }
+        bool done = false;
+        while (!done) {
+            bool bv = false;
+            if (!JsonDirectReader.ReadBool(ptr, len, ref pos, out bv)) { return false; }
+            list.Add(bv);
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 93, out done)) { return false; }
+        }
+        val = list;
+        return true;
+    }
+
+    public static void WriteStringList(StringBuilder sb, List<string>? list) {
+        if (list == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        sb.Ensure(2);
+        sb.AppendPreByte((byte)91);
+        int n = list.Count;
+        for (int i = 0; i < n; i = i + 1) {
+            if (i > 0) { sb.Ensure(1); sb.AppendPreByte((byte)44); }
+            JsonDirectReader.WriteQuotedString(sb, list[i]);
+        }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)93);
+    }
+
+    public static void WriteIntList(StringBuilder sb, List<int>? list) {
+        if (list == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        int n = list.Count;
+        sb.Ensure(n * 12 + 2);
+        sb.AppendPreByte((byte)91);
+        for (int i = 0; i < n; i = i + 1) {
+            if (i > 0) { sb.AppendPreByte((byte)44); }
+            sb.AppendPreI64((long)list[i]);
+        }
+        sb.AppendPreByte((byte)93);
+    }
+
+    public static void WriteLongList(StringBuilder sb, List<long>? list) {
+        if (list == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        int n = list.Count;
+        sb.Ensure(n * 22 + 2);
+        sb.AppendPreByte((byte)91);
+        for (int i = 0; i < n; i = i + 1) {
+            if (i > 0) { sb.AppendPreByte((byte)44); }
+            sb.AppendPreI64(list[i]);
+        }
+        sb.AppendPreByte((byte)93);
+    }
+
+    public static void WriteDoubleList(StringBuilder sb, List<double>? list) {
+        if (list == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        int n = list.Count;
+        sb.Ensure(2);
+        sb.AppendPreByte((byte)91);
+        for (int i = 0; i < n; i = i + 1) {
+            sb.Ensure(65);
+            if (i > 0) { sb.AppendPreByte((byte)44); }
+            JsonDirectReader.WriteFiniteDoublePre(sb, list[i]);
+        }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)93);
+    }
+
+    public static void WriteBoolList(StringBuilder sb, List<bool>? list) {
+        if (list == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        int n = list.Count;
+        sb.Ensure(n * 6 + 2);
+        sb.AppendPreByte((byte)91);
+        for (int i = 0; i < n; i = i + 1) {
+            if (i > 0) { sb.AppendPreByte((byte)44); }
+            if (list[i]) {
+                sb.AppendPreU32(0x65757274U);
+            } else {
+                sb.AppendPreU32(0x736C6166U);
+                sb.AppendPreByte((byte)101);
             }
         }
-        if (pos >= len) { return -1; }
+        sb.AppendPreByte((byte)93);
+    }
 
+    // ---- Zero-tape scalar Dict<string, T> streaming readers & writers ----
+
+    private static bool ReadDictKey(string? src, nint ptr, int len, ref int pos, out string key) {
+        key = "";
+        if (!JsonDirectReader.ReadString(src, ptr, len, ref pos, out key)) { return false; }
+        int p = pos;
+        if (p < len && NativeMemory.At<byte>(ptr, (long)p) != (byte)58) { p = JsonDirectReader.SkipWsAt(ptr, p, len); }
+        if (p >= len || NativeMemory.At<byte>(ptr, (long)p) != (byte)58) { return false; }
+        p = p + 1;
+        if (p < len && NativeMemory.At<byte>(ptr, (long)p) <= (byte)32) { p = JsonDirectReader.SkipWsAt(ptr, p, len); }
+        if (p >= len) { return false; }
+        pos = p;
+        return true;
+    }
+
+    public static bool ReadStringDict(string? src, nint ptr, int len, ref int pos, out Dict<string, string>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenObject(ptr, len, ref pos)) { return false; }
+        Dict<string, string> d = new Dict<string, string>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 125)) { val = d; return true; }
+        bool done = false;
+        while (!done) {
+            string k = "";
+            if (!JsonDirectReader.ReadDictKey(src, ptr, len, ref pos, out k)) { return false; }
+            string v = "";
+            int np = JsonDirectReader.TryNull(ptr, len, ref pos);
+            if (np < 0) { return false; }
+            if (np == 0 && !JsonDirectReader.ReadString(src, ptr, len, ref pos, out v)) { return false; }
+            d[k] = v;
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 125, out done)) { return false; }
+        }
+        val = d;
+        return true;
+    }
+
+    public static bool ReadIntDict(string? src, nint ptr, int len, ref int pos, out Dict<string, int>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenObject(ptr, len, ref pos)) { return false; }
+        Dict<string, int> d = new Dict<string, int>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 125)) { val = d; return true; }
+        bool done = false;
+        while (!done) {
+            string k = "";
+            if (!JsonDirectReader.ReadDictKey(src, ptr, len, ref pos, out k)) { return false; }
+            long lv = 0L;
+            if (!JsonDirectReader.ReadInt64(ptr, len, ref pos, out lv)) { return false; }
+            d[k] = (int)lv;
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 125, out done)) { return false; }
+        }
+        val = d;
+        return true;
+    }
+
+    public static bool ReadLongDict(string? src, nint ptr, int len, ref int pos, out Dict<string, long>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenObject(ptr, len, ref pos)) { return false; }
+        Dict<string, long> d = new Dict<string, long>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 125)) { val = d; return true; }
+        bool done = false;
+        while (!done) {
+            string k = "";
+            if (!JsonDirectReader.ReadDictKey(src, ptr, len, ref pos, out k)) { return false; }
+            long lv = 0L;
+            if (!JsonDirectReader.ReadInt64(ptr, len, ref pos, out lv)) { return false; }
+            d[k] = lv;
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 125, out done)) { return false; }
+        }
+        val = d;
+        return true;
+    }
+
+    public static bool ReadDoubleDict(string? src, nint ptr, int len, ref int pos, out Dict<string, double>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenObject(ptr, len, ref pos)) { return false; }
+        Dict<string, double> d = new Dict<string, double>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 125)) { val = d; return true; }
+        bool done = false;
+        while (!done) {
+            string k = "";
+            if (!JsonDirectReader.ReadDictKey(src, ptr, len, ref pos, out k)) { return false; }
+            double dv = 0.0;
+            if (!JsonDirectReader.ReadDouble(ptr, len, ref pos, out dv)) { return false; }
+            d[k] = dv;
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 125, out done)) { return false; }
+        }
+        val = d;
+        return true;
+    }
+
+    public static bool ReadBoolDict(string? src, nint ptr, int len, ref int pos, out Dict<string, bool>? val) {
+        val = null;
+        if (!JsonDirectReader.OpenObject(ptr, len, ref pos)) { return false; }
+        Dict<string, bool> d = new Dict<string, bool>();
+        if (JsonDirectReader.TryCloseByte(ptr, len, ref pos, 125)) { val = d; return true; }
+        bool done = false;
+        while (!done) {
+            string k = "";
+            if (!JsonDirectReader.ReadDictKey(src, ptr, len, ref pos, out k)) { return false; }
+            bool bv = false;
+            if (!JsonDirectReader.ReadBool(ptr, len, ref pos, out bv)) { return false; }
+            d[k] = bv;
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 125, out done)) { return false; }
+        }
+        val = d;
+        return true;
+    }
+
+    private static void WriteDictKey(StringBuilder sb, string key, int idx) {
+        if (idx > 0) { sb.Ensure(1); sb.AppendPreByte((byte)44); }
+        JsonDirectReader.WriteQuotedString(sb, key);
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)58);
+    }
+
+    public static void WriteStringDict(StringBuilder sb, Dict<string, string>? d) {
+        if (d == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)123);
+        int idx = 0;
+        for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+            JsonDirectReader.WriteDictKey(sb, d.RawKeyAt(raw), idx);
+            idx = idx + 1;
+            JsonDirectReader.WriteQuotedString(sb, d.RawValueAt(raw));
+        }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)125);
+    }
+
+    public static void WriteIntDict(StringBuilder sb, Dict<string, int>? d) {
+        if (d == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)123);
+        int idx = 0;
+        for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+            JsonDirectReader.WriteDictKey(sb, d.RawKeyAt(raw), idx);
+            idx = idx + 1;
+            sb.Ensure(12);
+            sb.AppendPreI64((long)d.RawValueAt(raw));
+        }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)125);
+    }
+
+    public static void WriteLongDict(StringBuilder sb, Dict<string, long>? d) {
+        if (d == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)123);
+        int idx = 0;
+        for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+            JsonDirectReader.WriteDictKey(sb, d.RawKeyAt(raw), idx);
+            idx = idx + 1;
+            sb.Ensure(21);
+            sb.AppendPreI64(d.RawValueAt(raw));
+        }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)125);
+    }
+
+    public static void WriteDoubleDict(StringBuilder sb, Dict<string, double>? d) {
+        if (d == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)123);
+        int idx = 0;
+        for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+            JsonDirectReader.WriteDictKey(sb, d.RawKeyAt(raw), idx);
+            idx = idx + 1;
+            sb.Ensure(64);
+            JsonDirectReader.WriteFiniteDoublePre(sb, d.RawValueAt(raw));
+        }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)125);
+    }
+
+    public static void WriteBoolDict(StringBuilder sb, Dict<string, bool>? d) {
+        if (d == null) { sb.Ensure(4); sb.AppendPreU32(0x6C6C756EU); return; }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)123);
+        int idx = 0;
+        for (int raw = d.NextLiveIndex(-1); raw >= 0; raw = d.NextLiveIndex(raw)) {
+            JsonDirectReader.WriteDictKey(sb, d.RawKeyAt(raw), idx);
+            idx = idx + 1;
+            sb.Ensure(5);
+            if (d.RawValueAt(raw)) {
+                sb.AppendPreU32(0x65757274U);
+            } else {
+                sb.AppendPreU32(0x736C6166U);
+                sb.AppendPreByte((byte)101);
+            }
+        }
+        sb.Ensure(1);
+        sb.AppendPreByte((byte)125);
+    }
+
+    // ---- Runtime reflection zero-tape fast-paths (reusing the same cursor primitives) ----
+
+    private static bool TryReadObjectAt(string json, nint ptr, int len, ref int pos, TypeInfo ti, JsonTypeMapping mapping, out object? result) {
+        result = null;
+        if (!JsonDirectReader.OpenObject(ptr, len, ref pos)) { return false; }
         object obj = ti.CreateInstance();
         JsonMemberMapping[] fields = mapping.FieldArray;
         int fieldCount = fields.Length;
         long seenMask = 0L;
         int hint = 0;
 
-        if ((sp[pos] & 255) == 125) {
-            pos = pos + 1;
-        } else {
-            while (true) {
-                if (pos >= len || (sp[pos] & 255) != 34) { return -1; }
-                int kStart = pos + 1;
-                int kEnd = JsonDirectReader.ScanPlainString(ptr, sp, kStart, len);
-                if (kEnd < 0) { return -1; }
-                int kLen = kEnd - kStart;
-                pos = kEnd + 1;
-                if (pos < len && (sp[pos] & 255) != 58) {
-                    pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
+        bool done = NativeMemory.At<byte>(ptr, (long)pos) == (byte)125;
+        if (done) { pos = pos + 1; }
+        while (!done) {
+            int kStart = 0;
+            int kLen = 0;
+            if (!JsonDirectReader.ReadKey(ptr, len, ref pos, out kStart, out kLen)) { return false; }
+            int matchIdx = -1;
+            if (hint < fieldCount) {
+                string hName = fields[hint].JsonName;
+                if (hName.Length == kLen && (kLen == 0 || JsonDirectReader.KeyEqualsPtr(ptr, kStart, kLen, hName))) {
+                    matchIdx = hint;
+                    hint = hint + 1;
                 }
-                if (pos >= len || (sp[pos] & 255) != 58) { return -1; }
-                pos = pos + 1;
-                if (pos < len) {
-                    int cw = sp[pos] & 255;
-                    if (cw == 32 || cw == 9 || cw == 10 || cw == 13) {
-                        pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-                    }
-                }
-                if (pos >= len) { return -1; }
-
-                int matchIdx = -1;
-                if (hint < fieldCount) {
-                    string hName = fields[hint].JsonName;
-                    if (hName.Length == kLen && (kLen == 0 || Buffer.SequenceEqual(json, kStart, hName, 0, kLen))) {
-                        matchIdx = hint;
-                        hint = hint + 1;
-                    }
-                }
-                if (matchIdx < 0) {
-                    matchIdx = mapping.FindField(json, kStart, kLen);
-                    if (matchIdx >= 0) { hint = matchIdx + 1; }
-                }
-
-                if (matchIdx < 0) {
-                    pos = JsonDirectReader.TrySkipScalar(ptr, sp, pos, len);
-                    if (pos < 0) { return -1; }
-                } else {
-                    long bit = 1L << matchIdx;
-                    if ((seenMask & bit) != 0L) { return -1; }
-                    seenMask = seenMask | bit;
-
-                    JsonMemberMapping field = fields[matchIdx];
-                    int vc = sp[pos] & 255;
-                    if (vc == 110) {
-                        if (pos + 4 <= len && (sp[pos + 1] & 255) == 117 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 108) {
-                            pos = pos + 4;
-                        } else {
-                            return -1;
-                        }
-                    } else {
-                        JsonMemberKind kind = field.Kind;
-                        int fidx = field.FieldIndex;
-                        if (kind == JsonMemberKind.String) {
-                            if (vc != 34) { return -1; }
-                            int vStart = pos + 1;
-                            int vEnd = JsonDirectReader.ScanPlainString(ptr, sp, vStart, len);
-                            if (vEnd < 0) { return -1; }
-                            string sv = vEnd == vStart ? "" : json.Substring(vStart, vEnd - vStart);
-                            obj.SetFieldStringAt(fidx, sv);
-                            pos = vEnd + 1;
-                        } else if (kind == JsonMemberKind.Int || kind == JsonMemberKind.UnsignedInt) {
-                            long iv = 0L;
-                            pos = JsonDirectReader.TryParseInt64(sp, pos, len, out iv);
-                            if (pos < 0) { return -1; }
-                            obj.SetFieldIntAt(fidx, (int)iv);
-                        } else if (kind == JsonMemberKind.Long || kind == JsonMemberKind.UnsignedLong) {
-                            long lv = 0L;
-                            pos = JsonDirectReader.TryParseInt64(sp, pos, len, out lv);
-                            if (pos < 0) { return -1; }
-                            obj.SetFieldLongAt(fidx, lv);
-                        } else if (kind == JsonMemberKind.Double) {
-                            double dv = 0.0;
-                            pos = JsonDirectReader.TryParseDouble(sp, pos, len, out dv);
-                            if (pos < 0) { return -1; }
-                            obj.SetFieldDoubleAt(fidx, dv);
-                        } else if (kind == JsonMemberKind.Bool) {
-                            if (vc == 116 && pos + 4 <= len && (sp[pos + 1] & 255) == 114 && (sp[pos + 2] & 255) == 117 && (sp[pos + 3] & 255) == 101) {
-                                obj.SetFieldBoolAt(fidx, true);
-                                pos = pos + 4;
-                            } else if (vc == 102 && pos + 5 <= len && (sp[pos + 1] & 255) == 97 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 115 && (sp[pos + 4] & 255) == 101) {
-                                obj.SetFieldBoolAt(fidx, false);
-                                pos = pos + 5;
-                            } else {
-                                return -1;
-                            }
-                        } else {
-                            return -1;
-                        }
-                    }
-                }
-
-                if (pos < len) {
-                    int s0 = sp[pos] & 255;
-                    if (s0 != 44 && s0 != 125) {
-                        pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-                    }
-                }
-                if (pos >= len) { return -1; }
-                int sep = sp[pos] & 255;
-                if (sep == 44) {
-                    pos = pos + 1;
-                    if (pos < len && (sp[pos] & 255) != 34) {
-                        pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-                    }
-                    continue;
-                }
-                if (sep == 125) {
-                    pos = pos + 1;
-                    break;
-                }
-                return -1;
             }
+            if (matchIdx < 0) {
+                matchIdx = mapping.FindField(json, kStart, kLen);
+                if (matchIdx >= 0) { hint = matchIdx + 1; }
+            }
+
+            if (matchIdx < 0) {
+                if (!JsonDirectReader.SkipValue(ptr, len, ref pos, 1)) { return false; }
+            } else {
+                long bit = 1L << matchIdx;
+                if ((seenMask & bit) != 0L) { return false; }
+                seenMask = seenMask | bit;
+
+                JsonMemberMapping field = fields[matchIdx];
+                if (NativeMemory.At<byte>(ptr, (long)pos) == (byte)110) {
+                    if (!JsonDirectReader.ReadNull(ptr, len, ref pos)) { return false; }
+                } else {
+                    JsonMemberKind kind = field.Kind;
+                    int fidx = field.FieldIndex;
+                    if (kind == JsonMemberKind.String) {
+                        string sv = "";
+                        if (!JsonDirectReader.ReadString(json, ptr, len, ref pos, out sv)) { return false; }
+                        obj.SetFieldStringAt(fidx, sv);
+                    } else if (kind == JsonMemberKind.Int || kind == JsonMemberKind.UnsignedInt) {
+                        long iv = 0L;
+                        if (!JsonDirectReader.ReadInt64(ptr, len, ref pos, out iv)) { return false; }
+                        obj.SetFieldIntAt(fidx, (int)iv);
+                    } else if (kind == JsonMemberKind.Long || kind == JsonMemberKind.UnsignedLong) {
+                        long lv = 0L;
+                        if (!JsonDirectReader.ReadInt64(ptr, len, ref pos, out lv)) { return false; }
+                        obj.SetFieldLongAt(fidx, lv);
+                    } else if (kind == JsonMemberKind.Double) {
+                        double dv = 0.0;
+                        if (!JsonDirectReader.ReadDouble(ptr, len, ref pos, out dv)) { return false; }
+                        obj.SetFieldDoubleAt(fidx, dv);
+                    } else if (kind == JsonMemberKind.Bool) {
+                        bool bv = false;
+                        if (!JsonDirectReader.ReadBool(ptr, len, ref pos, out bv)) { return false; }
+                        obj.SetFieldBoolAt(fidx, bv);
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 125, out done)) { return false; }
         }
 
         if ((mapping.HasRequired || mapping.HasDefaults) && seenMask != mapping.AllFieldsMask) {
@@ -494,48 +1261,28 @@ public class JsonDirectReader {
             }
         }
         result = obj;
-        return pos;
+        return true;
     }
 
     internal static object? TryDeserializeObject(string json, TypeInfo ti, JsonTypeMapping mapping) {
+        if (json == null || json.Length == 0) { return null; }
         nint ptr = (nint)json;
         int len = json.Length;
-        Span<byte> sp = new Span<byte>(ptr, len);
         int pos = 0;
-        if (pos < len && (sp[pos] & 255) != 123) {
-            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-        }
         object? obj = null;
-        pos = JsonDirectReader.TryReadObjectAt(json, ptr, sp, pos, len, ti, mapping, out obj);
-        if (pos < 0) { return null; }
-        if (pos < len) {
-            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-            if (pos != len) { return null; }
-        }
-        return obj;
+        if (!JsonDirectReader.TryReadObjectAt(json, ptr, len, ref pos, ti, mapping, out obj)) { return null; }
+        return JsonDirectReader.CheckEof(ptr, len, pos) ? obj : null;
     }
 
     internal static object? TryDeserializeListOfObjects(string json, TypeInfo listTi, JsonTypeMapping listMapping) {
-        if (!listMapping.ElemIsObject) { return null; }
+        if (json == null || json.Length == 0 || !listMapping.ElemIsObject) { return null; }
         JsonTypeMapping elemMapping = listMapping.GetElemMapping();
         if (elemMapping.RootKind != JsonMemberKind.Object || !elemMapping.CanDirectScan) { return null; }
 
         nint ptr = (nint)json;
         int len = json.Length;
-        Span<byte> sp = new Span<byte>(ptr, len);
         int pos = 0;
-        if (pos < len && (sp[pos] & 255) != 91) {
-            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-        }
-        if (pos >= len || (sp[pos] & 255) != 91) { return null; }
-        pos = pos + 1;
-        if (pos < len) {
-            int c0 = sp[pos] & 255;
-            if (c0 == 32 || c0 == 9 || c0 == 10 || c0 == 13) {
-                pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-            }
-        }
-        if (pos >= len) { return null; }
+        if (!JsonDirectReader.OpenArray(ptr, len, ref pos)) { return null; }
 
         object? list = listTi.CreateInstance();
         if (list == null) { return null; }
@@ -543,61 +1290,24 @@ public class JsonDirectReader {
         int addIdx = objList == null ? listMapping.ListAddMethodIdx : -1;
         if (objList == null && addIdx < 0) { return null; }
 
-        if ((sp[pos] & 255) == 93) {
-            pos = pos + 1;
-        } else {
+        if (!JsonDirectReader.TryCloseByte(ptr, len, ref pos, 93)) {
             TypeInfo elemTi = listMapping.ElemType;
-            while (true) {
-                int ec = sp[pos] & 255;
+            bool done = false;
+            while (!done) {
                 object? item = null;
-                if (ec == 110) {
-                    if (pos + 4 <= len && (sp[pos + 1] & 255) == 117 && (sp[pos + 2] & 255) == 108 && (sp[pos + 3] & 255) == 108) {
-                        pos = pos + 4;
-                    } else {
-                        return null;
-                    }
+                if (NativeMemory.At<byte>(ptr, (long)pos) == (byte)110) {
+                    if (!JsonDirectReader.ReadNull(ptr, len, ref pos)) { return null; }
                 } else {
-                    pos = JsonDirectReader.TryReadObjectAt(json, ptr, sp, pos, len, elemTi, elemMapping, out item);
-                    if (pos < 0) { return null; }
+                    if (!JsonDirectReader.TryReadObjectAt(json, ptr, len, ref pos, elemTi, elemMapping, out item)) { return null; }
                 }
-
                 if (objList != null) {
                     objList.Add(item);
                 } else if (!list.InvokeAt(addIdx, item)) {
                     return null;
                 }
-
-                if (pos < len) {
-                    int s0 = sp[pos] & 255;
-                    if (s0 != 44 && s0 != 93) {
-                        pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-                    }
-                }
-                if (pos >= len) { return null; }
-                int sep = sp[pos] & 255;
-                if (sep == 44) {
-                    pos = pos + 1;
-                    if (pos < len) {
-                        int c1 = sp[pos] & 255;
-                        if (c1 == 32 || c1 == 9 || c1 == 10 || c1 == 13) {
-                            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-                        }
-                    }
-                    if (pos >= len) { return null; }
-                    continue;
-                }
-                if (sep == 93) {
-                    pos = pos + 1;
-                    break;
-                }
-                return null;
+                if (!JsonDirectReader.NextElemOrEnd(ptr, len, ref pos, 93, out done)) { return null; }
             }
         }
-
-        if (pos < len) {
-            pos = JsonDirectReader.SkipWs(ptr, sp, pos, len);
-            if (pos != len) { return null; }
-        }
-        return list;
+        return JsonDirectReader.CheckEof(ptr, len, pos) ? list : null;
     }
 }

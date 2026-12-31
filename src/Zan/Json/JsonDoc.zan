@@ -218,11 +218,8 @@ public partial class JsonDoc {
             throw new JsonException("JSON buffer range out of bounds");
         }
         if (limits != null) { limits.CheckLength(len); }
-        byte[] input = new byte[len];
-        if (len > 0) {
-            Buffer.BlockCopy(buf, off, input, 0, len);
-        }
-        return JsonDoc.ParseInternal(input, len, input.ToStr(0, len), limits);
+        string src = len > 0 ? buf.ToStr(off, len) : "";
+        return JsonDoc.ParseInternal(JsonDoc.EmptyBuf, len, src, limits);
     }
 
     private static JsonDoc ParseInternal(byte[] buf, int len, string src, JsonParseLimits? limits) {
@@ -325,6 +322,9 @@ public partial class JsonDoc {
         int slotCount = 0;
         int pairCount = 0;
         nint input = (nint)buf;
+        nint slPtr = (nint)sl;
+        nint prPtr = (nint)pr;
+        nint frPtr = (nint)fr;
         int frameCapacity = fr.Length / 4;
         int maxd = JsonDoc.MaxDepth;
         int depth = 0;
@@ -346,11 +346,11 @@ public partial class JsonDoc {
         int pos = 0;
 
         while (true) {
-            if (pos < len && (buf[pos] & 255) <= 32) {
+            if (pos < len && NativeMemory.At<byte>(input, (long)pos) <= (byte)32) {
                 pos = JsonScan.SkipWhitespace(input, pos, len);
             }
             if (pos >= len) { break; }
-            int c = buf[pos] & 255;
+            int c = (int)NativeMemory.At<byte>(input, (long)pos);
 
             if (depth > maxd) { return (long)(-1 - pos); }
             if (wantKey) {
@@ -360,7 +360,7 @@ public partial class JsonDoc {
                 if (slotCount >= maxNodes) { throw new JsonException("JSON node limit exceeded"); }
                 int p2 = pos + 1;
                 int start = p2;
-                int res = JsonScan.StringEnd(input, p2, len);
+                int res = JsonScan.StringEndSwar(input, p2, len);
                 if (res >= len) { return (long)(-1 - len); }
                 if (pairCount >= pairCap) {
                     if (doc == null) { return 2L; }
@@ -370,37 +370,39 @@ public partial class JsonDoc {
                         Array.Copy<JsonPair>(pr, 0, grown, 0, pairCount);
                     }
                     pr = grown;
+                    prPtr = (nint)pr;
                 }
                 int pi = pairCount;
                 pairCount = pairCount + 1;
                 if (res < 0) {
                     int stopAt = -1 - res;
-                    if ((buf[stopAt] & 255) != 92) { return (long)res; }
+                    if (NativeMemory.At<byte>(input, (long)stopAt) != (byte)92) { return (long)res; }
                     if (doc == null) { return 1L; }
                     pos = doc.ReadEscapedStr(buf, len, start, stopAt, ref escaped);
                     if (pos < 0) { return (long)pos; }
-                    pr[pi].keyStart = -1;
+                    NativeMemory.At<JsonPair>(prPtr, (long)pi).keyStart = -1;
                     List<string>? ep1 = doc.escPool;
-                    pr[pi].keyLen = ep1 != null ? ep1.Count - 1 : 0;
+                    NativeMemory.At<JsonPair>(prPtr, (long)pi).keyLen = ep1 != null ? ep1.Count - 1 : 0;
                 } else {
-                    pr[pi].keyStart = start;
-                    pr[pi].keyLen = res - start;
+                    NativeMemory.At<JsonPair>(prPtr, (long)pi).keyStart = start;
+                    NativeMemory.At<JsonPair>(prPtr, (long)pi).keyLen = res - start;
                     pos = res + 1;
                 }
-                pr[pi].nextPair = -1;
+                NativeMemory.At<JsonPair>(prPtr, (long)pi).nextPair = -1;
 
-                if (fr[pbase + 3] >= 0) {
-                    pr[fr[pbase + 3]].nextPair = pi;
+                int prevPair = NativeMemory.At<int>(frPtr, (long)(pbase + 3));
+                if (prevPair >= 0) {
+                    NativeMemory.At<JsonPair>(prPtr, (long)prevPair).nextPair = pi;
                 }
-                fr[pbase + 3] = pi;
-                fr[pbase + 2] = fr[pbase + 2] + 1;
+                NativeMemory.At<int>(frPtr, (long)(pbase + 3)) = pi;
+                NativeMemory.At<int>(frPtr, (long)(pbase + 2)) = NativeMemory.At<int>(frPtr, (long)(pbase + 2)) + 1;
 
-                if (pos < len && (buf[pos] & 255) <= 32) {
+                if (pos < len && NativeMemory.At<byte>(input, (long)pos) <= (byte)32) {
                     pos = JsonScan.SkipWhitespace(input, pos, len);
                 }
-                if (pos >= len || (buf[pos] & 255) != 58) { return (long)(-1 - pos); }
+                if (pos >= len || NativeMemory.At<byte>(input, (long)pos) != (byte)58) { return (long)(-1 - pos); }
                 pos = pos + 1;
-                if (pos < len && (buf[pos] & 255) == 32) { pos = pos + 1; }
+                if (pos < len && NativeMemory.At<byte>(input, (long)pos) == (byte)32) { pos = pos + 1; }
                 wantKey = false;
                 continue;
             }
@@ -414,56 +416,58 @@ public partial class JsonDoc {
                     Array.Copy<JsonSlot>(sl, 0, grown, 0, slotCount);
                 }
                 sl = grown;
+                slPtr = (nint)sl;
             }
             int vslot = slotCount;
             slotCount = slotCount + 1;
             if (c == 34) {
                 int p2 = pos + 1;
                 int start = p2;
-                int res = JsonScan.StringEnd(input, p2, len);
+                int res = JsonScan.StringEndSwar(input, p2, len);
                 if (res >= len) { return (long)(-1 - len); }
                 if (res < 0) {
                     int escapeAt = -1 - res;
-                    if ((buf[escapeAt] & 255) != 92) { return (long)res; }
+                    if (NativeMemory.At<byte>(input, (long)escapeAt) != (byte)92) { return (long)res; }
                     if (doc == null) { return 1L; }
                     if (deferEscapes) {
                         pos = JsonDoc.ValidateEscapedStr(buf, len, escapeAt);
                         if (pos < 0) { return (long)pos; }
-                        sl[vslot] = JsonDoc.DeferredStringSlot(start, escapeAt);
+                        NativeMemory.At<JsonSlot>(slPtr, (long)vslot) = JsonDoc.DeferredStringSlot(start, escapeAt);
                     } else {
                         pos = doc.ReadEscapedStr(buf, len, start, escapeAt, ref escaped);
                         if (pos < 0) { return (long)pos; }
-                        sl[vslot].a = -256L | 3L;
+                        NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = -256L | 3L;
                         List<string>? ep2 = doc.escPool;
-                        sl[vslot].b = (long)(ep2 != null ? ep2.Count - 1 : 0);
+                        NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = (long)(ep2 != null ? ep2.Count - 1 : 0);
                     }
                 } else {
-                    sl[vslot].a = 3L | ((long)start << 8);
-                    sl[vslot].b = (long)(res - start);
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 3L | ((long)start << 8);
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = (long)(res - start);
                     pos = res + 1;
                 }
             } else if (c == 123) {
                 int pk = pos + 1;
-                if (pk < len && (buf[pk] & 255) <= 32) {
+                if (pk < len && NativeMemory.At<byte>(input, (long)pk) <= (byte)32) {
                     pk = JsonScan.SkipWhitespace(input, pk, len);
                 }
-                if (pk < len && (buf[pk] & 255) == 125) {
-                    sl[vslot].a = -251L;
-                    sl[vslot].b = 1L << 31;
+                if (pk < len && NativeMemory.At<byte>(input, (long)pk) == (byte)125) {
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = -251L;
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = 1L << 31;
                     pos = pk + 1;
                 } else {
                     if (depth >= frameCapacity) {
                         if (doc == null) { return 2L; }
                         fr = JsonDoc.GrowFrames(fr, depth, len);
+                        frPtr = (nint)fr;
                         frameCapacity = fr.Length / 4;
                     }
-                    sl[vslot].a = 5L | ((long)pairCount << 8);
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 5L | ((long)pairCount << 8);
 
                     int fo = depth * 4;
-                    fr[fo] = 5;
-                    fr[fo + 1] = vslot;
-                    fr[fo + 2] = 0;
-                    fr[fo + 3] = -1;
+                    NativeMemory.At<int>(frPtr, (long)fo) = 5;
+                    NativeMemory.At<int>(frPtr, (long)(fo + 1)) = vslot;
+                    NativeMemory.At<int>(frPtr, (long)(fo + 2)) = 0;
+                    NativeMemory.At<int>(frPtr, (long)(fo + 3)) = -1;
                     depth = depth + 1;
                     if (depth > deepest) { deepest = depth; }
                     pbase = fo;
@@ -473,26 +477,27 @@ public partial class JsonDoc {
                 }
             } else if (c == 91) {
                 int pk = pos + 1;
-                if (pk < len && (buf[pk] & 255) <= 32) {
+                if (pk < len && NativeMemory.At<byte>(input, (long)pk) <= (byte)32) {
                     pk = JsonScan.SkipWhitespace(input, pk, len);
                 }
-                if (pk < len && (buf[pk] & 255) == 93) {
-                    sl[vslot].a = 4L;
-                    sl[vslot].b = 1L << 31;
+                if (pk < len && NativeMemory.At<byte>(input, (long)pk) == (byte)93) {
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 4L;
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = 1L << 31;
                     pos = pk + 1;
                 } else {
                     if (depth >= frameCapacity) {
                         if (doc == null) { return 2L; }
                         fr = JsonDoc.GrowFrames(fr, depth, len);
+                        frPtr = (nint)fr;
                         frameCapacity = fr.Length / 4;
                     }
-                    sl[vslot].a = 4L;
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 4L;
 
                     int fa = depth * 4;
-                    fr[fa] = 4;
-                    fr[fa + 1] = vslot;
-                    fr[fa + 2] = 0;
-                    fr[fa + 3] = -1;
+                    NativeMemory.At<int>(frPtr, (long)fa) = 4;
+                    NativeMemory.At<int>(frPtr, (long)(fa + 1)) = vslot;
+                    NativeMemory.At<int>(frPtr, (long)(fa + 2)) = 0;
+                    NativeMemory.At<int>(frPtr, (long)(fa + 3)) = -1;
                     depth = depth + 1;
                     if (depth > deepest) { deepest = depth; }
                     pbase = fa;
@@ -501,19 +506,19 @@ public partial class JsonDoc {
                     continue;
                 }
             } else if (c == 116) {
-                if (len - pos < 4 || (buf[pos + 1] & 255) != 114 || (buf[pos + 2] & 255) != 117 || (buf[pos + 3] & 255) != 101) { return (long)(-1 - pos); }
-                sl[vslot].a = 1L;
-                sl[vslot].b = 0L;
+                if (len - pos < 4 || NativeMemory.ReadUnaligned<uint>(input + (nint)pos) != 0x65757274U) { return (long)(-1 - pos); }
+                NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 1L;
+                NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = 0L;
                 pos = pos + 4;
             } else if (c == 102) {
-                if (len - pos < 5 || (buf[pos + 1] & 255) != 97 || (buf[pos + 2] & 255) != 108 || (buf[pos + 3] & 255) != 115 || (buf[pos + 4] & 255) != 101) { return (long)(-1 - pos); }
-                sl[vslot].a = 6L;
-                sl[vslot].b = 0L;
+                if (len - pos < 5 || NativeMemory.ReadUnaligned<uint>(input + (nint)pos) != 0x736C6166U || NativeMemory.At<byte>(input, (long)(pos + 4)) != (byte)101) { return (long)(-1 - pos); }
+                NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 6L;
+                NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = 0L;
                 pos = pos + 5;
             } else if (c == 110) {
-                if (len - pos < 4 || (buf[pos + 1] & 255) != 117 || (buf[pos + 2] & 255) != 108 || (buf[pos + 3] & 255) != 108) { return (long)(-1 - pos); }
-                sl[vslot].a = 0L;
-                sl[vslot].b = 0L;
+                if (len - pos < 4 || NativeMemory.ReadUnaligned<uint>(input + (nint)pos) != 0x6C6C756EU) { return (long)(-1 - pos); }
+                NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 0L;
+                NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = 0L;
                 pos = pos + 4;
             } else {
                 int ns = pos;
@@ -522,34 +527,37 @@ public partial class JsonDoc {
                 long nacc = 0;
                 int ndig = 0;
                 while (ni < len) {
-                    int d = (buf[ni] & 255) - 48;
-                    if (d < 0 || d > 9) { break; }
-                    if (ndig < 18) { nacc = nacc * 10 + d; }
+                    uint d = 0U;
+                    unchecked { d = (uint)NativeMemory.At<byte>(input, (long)ni) - 48U; }
+                    if (d > 9U) { break; }
+                    if (ndig < 18) { nacc = nacc * 10L + (long)d; }
                     ndig = ndig + 1;
                     ni = ni + 1;
                 }
                 bool nok = ndig >= 1;
                 bool isInt = nok;
-                if (nok && ni < len && (buf[ni] & 255) == 46) {
+                if (nok && ni < len && NativeMemory.At<byte>(input, (long)ni) == (byte)46) {
                     isInt = false;
                     ni = ni + 1;
                     int nfd = 0;
                     while (ni < len) {
-                        int d = (buf[ni] & 255) - 48;
-                        if (d < 0 || d > 9) { break; }
+                        uint d = 0U;
+                        unchecked { d = (uint)NativeMemory.At<byte>(input, (long)ni) - 48U; }
+                        if (d > 9U) { break; }
                         nfd = nfd + 1;
                         ni = ni + 1;
                     }
                     if (nfd == 0) { nok = false; }
                 }
-                if (nok && ni < len && ((buf[ni] & 255) == 101 || (buf[ni] & 255) == 69)) {
+                if (nok && ni < len && (NativeMemory.At<byte>(input, (long)ni) == (byte)101 || NativeMemory.At<byte>(input, (long)ni) == (byte)69)) {
                     isInt = false;
                     ni = ni + 1;
-                    if (ni < len && ((buf[ni] & 255) == 43 || (buf[ni] & 255) == 45)) { ni = ni + 1; }
+                    if (ni < len && (NativeMemory.At<byte>(input, (long)ni) == (byte)43 || NativeMemory.At<byte>(input, (long)ni) == (byte)45)) { ni = ni + 1; }
                     int ned = 0;
                     while (ni < len) {
-                        int d = (buf[ni] & 255) - 48;
-                        if (d < 0 || d > 9) { break; }
+                        uint d = 0U;
+                        unchecked { d = (uint)NativeMemory.At<byte>(input, (long)ni) - 48U; }
+                        if (d > 9U) { break; }
                         ned = ned + 1;
                         ni = ni + 1;
                     }
@@ -558,11 +566,11 @@ public partial class JsonDoc {
                 if (!nok) { return (long)(-1 - ni); }
                 if (isInt && ndig <= 18) {
                     if (c == 45) { nacc = 0 - nacc; }
-                    sl[vslot].a = 2L;
-                    sl[vslot].b = nacc;
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 2L;
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = nacc;
                 } else {
-                    sl[vslot].a = 7L | ((long)ns << 8);
-                    sl[vslot].b = (long)(ni - ns);
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).a = 7L | ((long)ns << 8);
+                    NativeMemory.At<JsonSlot>(slPtr, (long)vslot).b = (long)(ni - ns);
                 }
                 pos = ni;
             }
@@ -575,29 +583,30 @@ public partial class JsonDoc {
                 return 0L;
             }
 
-            if (fr[pbase] == 4) {
-                fr[pbase + 2] = fr[pbase + 2] + 1;
+            if (NativeMemory.At<int>(frPtr, (long)pbase) == 4) {
+                NativeMemory.At<int>(frPtr, (long)(pbase + 2)) = NativeMemory.At<int>(frPtr, (long)(pbase + 2)) + 1;
             } else {
-                pr[fr[pbase + 3]].valueSlot = vslot;
+                int curPair = NativeMemory.At<int>(frPtr, (long)(pbase + 3));
+                NativeMemory.At<JsonPair>(prPtr, (long)curPair).valueSlot = vslot;
             }
 
             while (true) {
-                if (pos < len && (buf[pos] & 255) <= 32) {
+                if (pos < len && NativeMemory.At<byte>(input, (long)pos) <= (byte)32) {
                     pos = JsonScan.SkipWhitespace(input, pos, len);
                 }
                 if (pos >= len) { return (long)(-1 - pos); }
-                c = buf[pos] & 255;
+                c = (int)NativeMemory.At<byte>(input, (long)pos);
                 if (c == 44) {
                     pos = pos + 1;
-                    if (pos < len && (buf[pos] & 255) == 32) { pos = pos + 1; }
-                    wantKey = fr[pbase] == 5;
+                    if (pos < len && NativeMemory.At<byte>(input, (long)pos) == (byte)32) { pos = pos + 1; }
+                    wantKey = NativeMemory.At<int>(frPtr, (long)pbase) == 5;
                     break;
                 }
-                int close = fr[pbase] == 4 ? 93 : 125;
+                int close = NativeMemory.At<int>(frPtr, (long)pbase) == 4 ? 93 : 125;
                 if (c != close) { return (long)(-1 - pos); }
                 pos = pos + 1;
-                int ms2 = fr[pbase + 1];
-                sl[ms2].b = (long)fr[pbase + 2] | ((long)(slotCount - ms2) << 31);
+                int ms2 = NativeMemory.At<int>(frPtr, (long)(pbase + 1));
+                NativeMemory.At<JsonSlot>(slPtr, (long)ms2).b = (long)NativeMemory.At<int>(frPtr, (long)(pbase + 2)) | ((long)(slotCount - ms2) << 31);
                 depth = depth - 1;
                 pbase = pbase - 4;
                 if (depth == 0) {
@@ -607,10 +616,11 @@ public partial class JsonDoc {
                     if (doc != null) { doc.slots = sl; doc.pairs = pr; doc.maxValueDepth = deepest; }
                     return 0L;
                 }
-                if (fr[pbase] == 4) {
-                    fr[pbase + 2] = fr[pbase + 2] + 1;
+                if (NativeMemory.At<int>(frPtr, (long)pbase) == 4) {
+                    NativeMemory.At<int>(frPtr, (long)(pbase + 2)) = NativeMemory.At<int>(frPtr, (long)(pbase + 2)) + 1;
                 } else {
-                    pr[fr[pbase + 3]].valueSlot = ms2;
+                    int curPair2 = NativeMemory.At<int>(frPtr, (long)(pbase + 3));
+                    NativeMemory.At<JsonPair>(prPtr, (long)curPair2).valueSlot = ms2;
                 }
             }
         }

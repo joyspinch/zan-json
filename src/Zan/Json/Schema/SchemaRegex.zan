@@ -1,0 +1,500 @@
+using System;
+using System.Collections.Generic;
+
+namespace Zan.Json.Schema;
+
+// Pure-Zan Thompson NFA regex engine for JSON Schema `pattern` and `patternProperties`
+// (ECMA-262 subset: ^, $, ., *, +, ?, {m,n}, [...], [^...], \d\D\w\W\s\S, |, (...), escapes).
+// Linear-time O(N * M) execution with zero backtracking / ReDoS risk and zero external deps.
+internal class SchemaRegex {
+    private const int OP_CHAR = 1;
+    private const int OP_ANY = 2;
+    private const int OP_CLASS = 3;
+    private const int OP_BOL = 4;
+    private const int OP_EOL = 5;
+    private const int OP_SPLIT = 6;
+    private const int OP_JMP = 7;
+    private const int OP_MATCH = 8;
+
+    private int[] ops;
+    private int[] arg1;
+    private int[] arg2;
+    private int[] out1;
+    private int[] out2;
+    private int stateCount;
+    private int startState;
+    private byte[][] classes;
+
+    private SchemaRegex(int[] ops, int[] arg1, int[] arg2, int[] out1, int[] out2, int stateCount, int startState, byte[][] classes) {
+        this.ops = ops;
+        this.arg1 = arg1;
+        this.arg2 = arg2;
+        this.out1 = out1;
+        this.out2 = out2;
+        this.stateCount = stateCount;
+        this.startState = startState;
+        this.classes = classes;
+    }
+
+    public static bool IsMatch(string input, string pattern) {
+        try {
+            SchemaRegex re = SchemaRegex.Compile(pattern);
+            return re.IsMatch(input);
+        } catch (Exception _ex) {
+            return false;
+        }
+    }
+
+    public static SchemaRegex Compile(string pattern) {
+        string pat = pattern != null ? pattern : "";
+        List<int> ops = new List<int>();
+        List<int> a1 = new List<int>();
+        List<int> a2 = new List<int>();
+        List<int> o1 = new List<int>();
+        List<int> o2 = new List<int>();
+        List<byte[]> cls = new List<byte[]>();
+        int pos = 0;
+        int start = 0;
+        int end = 0;
+        SchemaRegex.ParseAlt(pat, ref pos, 0, ops, a1, a2, o1, o2, cls, out start, out end);
+        int m = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_MATCH, 0, 0, -1, -1);
+        o1[end] = m;
+
+        int n = ops.Count;
+        int[] opArr = new int[n];
+        int[] a1Arr = new int[n];
+        int[] a2Arr = new int[n];
+        int[] o1Arr = new int[n];
+        int[] o2Arr = new int[n];
+        for (int i = 0; i < n; i = i + 1) {
+            opArr[i] = ops[i];
+            a1Arr[i] = a1[i];
+            a2Arr[i] = a2[i];
+            o1Arr[i] = o1[i];
+            o2Arr[i] = o2[i];
+        }
+        int cn = cls.Count;
+        byte[][] clsArr = new byte[cn][];
+        for (int i = 0; i < cn; i = i + 1) {
+            clsArr[i] = cls[i];
+        }
+        return new SchemaRegex(opArr, a1Arr, a2Arr, o1Arr, o2Arr, n, start, clsArr);
+    }
+
+    public bool IsMatch(string input) {
+        string s = input != null ? input : "";
+        int len = s.Length;
+        int n = this.stateCount;
+        if (n <= 0) { return true; }
+        int[] cur = new int[n];
+        int[] nxt = new int[n];
+        int[] vis = new int[n];
+        int curCount = 0;
+        int gen = 1;
+
+        this.AddState(this.startState, 0, len, cur, ref curCount, vis, gen);
+        for (int i = 0; i < curCount; i = i + 1) {
+            if (this.ops[cur[i]] == SchemaRegex.OP_MATCH) { return true; }
+        }
+
+        for (int pos = 0; pos < len; pos = pos + 1) {
+            int ch = s[pos] & 255;
+            int nxtCount = 0;
+            gen = gen + 1;
+            for (int i = 0; i < curCount; i = i + 1) {
+                int st = cur[i];
+                int op = this.ops[st];
+                bool matched = false;
+                if (op == SchemaRegex.OP_CHAR) {
+                    matched = ch == this.arg1[st];
+                } else if (op == SchemaRegex.OP_ANY) {
+                    matched = ch != 10 && ch != 13;
+                } else if (op == SchemaRegex.OP_CLASS) {
+                    byte[] map = this.classes[this.arg1[st]];
+                    bool inSet = ((map[ch >> 3] & 255) & (1 << (ch & 7))) != 0;
+                    matched = this.arg2[st] != 0 ? !inSet : inSet;
+                }
+                if (matched) {
+                    this.AddState(this.out1[st], pos + 1, len, nxt, ref nxtCount, vis, gen);
+                }
+            }
+            // Start a fresh unanchored match at pos + 1
+            this.AddState(this.startState, pos + 1, len, nxt, ref nxtCount, vis, gen);
+            for (int i = 0; i < nxtCount; i = i + 1) {
+                if (this.ops[nxt[i]] == SchemaRegex.OP_MATCH) { return true; }
+            }
+            int[] tmp = cur;
+            cur = nxt;
+            nxt = tmp;
+            curCount = nxtCount;
+        }
+        return false;
+    }
+
+    private void AddState(int st, int pos, int len, int[] list, ref int count, int[] vis, int gen) {
+        if (st < 0 || vis[st] == gen) { return; }
+        vis[st] = gen;
+        int op = this.ops[st];
+        if (op == SchemaRegex.OP_JMP) {
+            this.AddState(this.out1[st], pos, len, list, ref count, vis, gen);
+            return;
+        }
+        if (op == SchemaRegex.OP_SPLIT) {
+            this.AddState(this.out1[st], pos, len, list, ref count, vis, gen);
+            this.AddState(this.out2[st], pos, len, list, ref count, vis, gen);
+            return;
+        }
+        if (op == SchemaRegex.OP_BOL) {
+            if (pos == 0) {
+                this.AddState(this.out1[st], pos, len, list, ref count, vis, gen);
+            }
+            return;
+        }
+        if (op == SchemaRegex.OP_EOL) {
+            if (pos == len) {
+                this.AddState(this.out1[st], pos, len, list, ref count, vis, gen);
+            }
+            return;
+        }
+        list[count] = st;
+        count = count + 1;
+    }
+
+    private static int Emit(List<int> ops, List<int> a1, List<int> a2, List<int> o1, List<int> o2, int op, int v1, int v2, int t1, int t2) {
+        int id = ops.Count;
+        ops.Add(op);
+        a1.Add(v1);
+        a2.Add(v2);
+        o1.Add(t1);
+        o2.Add(t2);
+        return id;
+    }
+
+    private static void ParseAlt(string pat, ref int pos, int depth, List<int> ops, List<int> a1, List<int> a2, List<int> o1, List<int> o2, List<byte[]> cls, out int start, out int end) {
+        if (depth > 64) { throw new JsonException("Regex nesting too deep"); }
+        SchemaRegex.ParseSeq(pat, ref pos, depth, ops, a1, a2, o1, o2, cls, out start, out end);
+        while (pos < pat.Length && (pat[pos] & 255) == 124) {
+            pos = pos + 1;
+            int rStart = 0;
+            int rEnd = 0;
+            SchemaRegex.ParseSeq(pat, ref pos, depth, ops, a1, a2, o1, o2, cls, out rStart, out rEnd);
+            int split = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_SPLIT, 0, 0, start, rStart);
+            int join = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            o1[end] = join;
+            o1[rEnd] = join;
+            start = split;
+            end = join;
+        }
+    }
+
+    private static void ParseSeq(string pat, ref int pos, int depth, List<int> ops, List<int> a1, List<int> a2, List<int> o1, List<int> o2, List<byte[]> cls, out int start, out int end) {
+        int curStart = -1;
+        int curEnd = -1;
+        int len = pat.Length;
+        while (pos < len) {
+            int c = pat[pos] & 255;
+            if (c == 124 || c == 41) { break; }
+            int aStart = 0;
+            int aEnd = 0;
+            SchemaRegex.ParseQuant(pat, ref pos, depth, ops, a1, a2, o1, o2, cls, out aStart, out aEnd);
+            if (curStart < 0) {
+                curStart = aStart;
+                curEnd = aEnd;
+            } else {
+                o1[curEnd] = aStart;
+                curEnd = aEnd;
+            }
+        }
+        if (curStart < 0) {
+            int empty = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            start = empty;
+            end = empty;
+        } else {
+            start = curStart;
+            end = curEnd;
+        }
+    }
+
+    private static void ParseQuant(string pat, ref int pos, int depth, List<int> ops, List<int> a1, List<int> a2, List<int> o1, List<int> o2, List<byte[]> cls, out int start, out int end) {
+        int atomPos = pos;
+        SchemaRegex.ParseAtom(pat, ref pos, depth, ops, a1, a2, o1, o2, cls, out start, out end);
+        if (pos >= pat.Length) { return; }
+        int c = pat[pos] & 255;
+        if (c == 42) { // *
+            pos = pos + 1;
+            if (pos < pat.Length && (pat[pos] & 255) == 63) { pos = pos + 1; }
+            int join = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            int split = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_SPLIT, 0, 0, start, join);
+            o1[end] = split;
+            start = split;
+            end = join;
+        } else if (c == 43) { // +
+            pos = pos + 1;
+            if (pos < pat.Length && (pat[pos] & 255) == 63) { pos = pos + 1; }
+            int join = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            int split = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_SPLIT, 0, 0, start, join);
+            o1[end] = split;
+            end = join;
+        } else if (c == 63) { // ?
+            pos = pos + 1;
+            if (pos < pat.Length && (pat[pos] & 255) == 63) { pos = pos + 1; }
+            int join = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            int split = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_SPLIT, 0, 0, start, join);
+            o1[end] = join;
+            start = split;
+            end = join;
+        } else if (c == 123) { // {m,n}
+            int savePos = pos;
+            int minR = 0;
+            int maxR = -1;
+            if (SchemaRegex.TryParseBraceQuant(pat, ref pos, out minR, out maxR)) {
+                if (pos < pat.Length && (pat[pos] & 255) == 63) { pos = pos + 1; }
+                int afterQuant = pos;
+                int capMin = minR > 64 ? 64 : minR;
+                int capMax = maxR > 64 ? 64 : maxR;
+                int curS = -1;
+                int curE = -1;
+                if (capMin >= 1) {
+                    curS = start;
+                    curE = end;
+                    for (int k = 1; k < capMin; k = k + 1) {
+                        int rp = atomPos;
+                        int cs = 0; int ce = 0;
+                        SchemaRegex.ParseAtom(pat, ref rp, depth, ops, a1, a2, o1, o2, cls, out cs, out ce);
+                        o1[curE] = cs;
+                        curE = ce;
+                    }
+                }
+                if (maxR < 0) {
+                    // {m,}
+                    int rp = atomPos;
+                    int cs = 0; int ce = 0;
+                    SchemaRegex.ParseAtom(pat, ref rp, depth, ops, a1, a2, o1, o2, cls, out cs, out ce);
+                    int join = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+                    int split = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_SPLIT, 0, 0, cs, join);
+                    o1[ce] = split;
+                    if (curS < 0) { curS = split; curE = join; }
+                    else { o1[curE] = split; curE = join; }
+                } else {
+                    int extra = capMax - capMin;
+                    for (int k = 0; k < extra; k = k + 1) {
+                        int rp = atomPos;
+                        int cs = 0; int ce = 0;
+                        SchemaRegex.ParseAtom(pat, ref rp, depth, ops, a1, a2, o1, o2, cls, out cs, out ce);
+                        int join = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+                        int split = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_SPLIT, 0, 0, cs, join);
+                        o1[ce] = join;
+                        if (curS < 0) { curS = split; curE = join; }
+                        else { o1[curE] = split; curE = join; }
+                    }
+                }
+                if (curS < 0) {
+                    int empty = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+                    curS = empty;
+                    curE = empty;
+                }
+                start = curS;
+                end = curE;
+                pos = afterQuant;
+            } else {
+                pos = savePos;
+            }
+        }
+    }
+
+    private static bool TryParseBraceQuant(string pat, ref int pos, out int minR, out int maxR) {
+        minR = 0;
+        maxR = -1;
+        int len = pat.Length;
+        int p = pos + 1;
+        int m = 0;
+        int digits = 0;
+        while (p < len) {
+            int d = pat[p] & 255;
+            if (d >= 48 && d <= 57) { m = m * 10 + (d - 48); digits = digits + 1; p = p + 1; }
+            else { break; }
+        }
+        if (digits == 0 || p >= len) { return false; }
+        int sep = pat[p] & 255;
+        if (sep == 125) {
+            minR = m;
+            maxR = m;
+            pos = p + 1;
+            return true;
+        }
+        if (sep != 44) { return false; }
+        p = p + 1;
+        if (p < len && (pat[p] & 255) == 125) {
+            minR = m;
+            maxR = -1;
+            pos = p + 1;
+            return true;
+        }
+        int mx = 0;
+        int d2 = 0;
+        while (p < len) {
+            int d = pat[p] & 255;
+            if (d >= 48 && d <= 57) { mx = mx * 10 + (d - 48); d2 = d2 + 1; p = p + 1; }
+            else { break; }
+        }
+        if (d2 == 0 || p >= len || (pat[p] & 255) != 125) { return false; }
+        minR = m;
+        maxR = mx < m ? m : mx;
+        pos = p + 1;
+        return true;
+    }
+
+    private static void ParseAtom(string pat, ref int pos, int depth, List<int> ops, List<int> a1, List<int> a2, List<int> o1, List<int> o2, List<byte[]> cls, out int start, out int end) {
+        int c = pat[pos] & 255;
+        if (c == 40) { // (
+            pos = pos + 1;
+            if (pos + 1 < pat.Length && (pat[pos] & 255) == 63 && (pat[pos + 1] & 255) == 58) {
+                pos = pos + 2; // non-capturing (?:...)
+            }
+            SchemaRegex.ParseAlt(pat, ref pos, depth + 1, ops, a1, a2, o1, o2, cls, out start, out end);
+            if (pos < pat.Length && (pat[pos] & 255) == 41) { pos = pos + 1; }
+            return;
+        }
+        if (c == 94) { // ^
+            pos = pos + 1;
+            int tail = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            start = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_BOL, 0, 0, tail, -1);
+            end = tail;
+            return;
+        }
+        if (c == 36) { // $
+            pos = pos + 1;
+            int tail = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            start = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_EOL, 0, 0, tail, -1);
+            end = tail;
+            return;
+        }
+        if (c == 46) { // .
+            pos = pos + 1;
+            int tail = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            start = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_ANY, 0, 0, tail, -1);
+            end = tail;
+            return;
+        }
+        if (c == 91) { // [...]
+            SchemaRegex.ParseCharClass(pat, ref pos, ops, a1, a2, o1, o2, cls, out start, out end);
+            return;
+        }
+        if (c == 92 && pos + 1 < pat.Length) { // \escape
+            pos = pos + 1;
+            int esc = pat[pos] & 255;
+            pos = pos + 1;
+            if (esc == 100 || esc == 68 || esc == 119 || esc == 87 || esc == 115 || esc == 83) {
+                byte[] map = new byte[32];
+                SchemaRegex.AddShorthand(map, esc);
+                int neg = (esc == 68 || esc == 87 || esc == 83) ? 1 : 0;
+                int cid = cls.Count;
+                cls.Add(map);
+                int tail = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+                start = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_CLASS, cid, neg, tail, -1);
+                end = tail;
+                return;
+            }
+            int lit = SchemaRegex.DecodeEscapeChar(esc);
+            int tail2 = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+            start = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_CHAR, lit, 0, tail2, -1);
+            end = tail2;
+            return;
+        }
+        pos = pos + 1;
+        int tail3 = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+        start = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_CHAR, c, 0, tail3, -1);
+        end = tail3;
+    }
+
+    private static void ParseCharClass(string pat, ref int pos, List<int> ops, List<int> a1, List<int> a2, List<int> o1, List<int> o2, List<byte[]> cls, out int start, out int end) {
+        pos = pos + 1; // skip '['
+        int len = pat.Length;
+        int neg = 0;
+        if (pos < len && (pat[pos] & 255) == 94) {
+            neg = 1;
+            pos = pos + 1;
+        }
+        byte[] map = new byte[32];
+        bool first = true;
+        while (pos < len) {
+            int c = pat[pos] & 255;
+            if (c == 93 && !first) { pos = pos + 1; break; }
+            first = false;
+            int lo = c;
+            bool isShort = false;
+            if (c == 92 && pos + 1 < len) {
+                pos = pos + 1;
+                int esc = pat[pos] & 255;
+                pos = pos + 1;
+                if (esc == 100 || esc == 119 || esc == 115) {
+                    SchemaRegex.AddShorthand(map, esc);
+                    isShort = true;
+                } else if (esc == 68 || esc == 87 || esc == 83) {
+                    byte[] tmp = new byte[32];
+                    SchemaRegex.AddShorthand(tmp, esc);
+                    for (int k = 0; k < 32; k = k + 1) { map[k] = (byte)((map[k] & 255) | ((~(tmp[k] & 255)) & 255)); }
+                    isShort = true;
+                } else {
+                    lo = SchemaRegex.DecodeEscapeChar(esc);
+                }
+            } else {
+                pos = pos + 1;
+            }
+            if (isShort) { continue; }
+            if (pos + 1 < len && (pat[pos] & 255) == 45 && (pat[pos + 1] & 255) != 93) {
+                pos = pos + 1; // skip '-'
+                int hi = pat[pos] & 255;
+                if (hi == 92 && pos + 1 < len) {
+                    pos = pos + 1;
+                    hi = SchemaRegex.DecodeEscapeChar(pat[pos] & 255);
+                }
+                pos = pos + 1;
+                int a = lo < hi ? lo : hi;
+                int b = lo < hi ? hi : lo;
+                for (int k = a; k <= b; k = k + 1) {
+                    SchemaRegex.SetBit(map, k);
+                }
+            } else {
+                SchemaRegex.SetBit(map, lo);
+            }
+        }
+        int cid = cls.Count;
+        cls.Add(map);
+        int tail = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_JMP, 0, 0, -1, -1);
+        start = SchemaRegex.Emit(ops, a1, a2, o1, o2, SchemaRegex.OP_CLASS, cid, neg, tail, -1);
+        end = tail;
+    }
+
+    private static void SetBit(byte[] map, int b) {
+        if (b < 0 || b > 255) { return; }
+        map[b >> 3] = (byte)((map[b >> 3] & 255) | (1 << (b & 7)));
+    }
+
+    private static void AddShorthand(byte[] map, int esc) {
+        if (esc == 100 || esc == 68) {
+            for (int k = 48; k <= 57; k = k + 1) { SchemaRegex.SetBit(map, k); }
+        } else if (esc == 119 || esc == 87) {
+            for (int k = 48; k <= 57; k = k + 1) { SchemaRegex.SetBit(map, k); }
+            for (int k = 65; k <= 90; k = k + 1) { SchemaRegex.SetBit(map, k); }
+            for (int k = 97; k <= 122; k = k + 1) { SchemaRegex.SetBit(map, k); }
+            SchemaRegex.SetBit(map, 95);
+        } else if (esc == 115 || esc == 83) {
+            SchemaRegex.SetBit(map, 32);
+            SchemaRegex.SetBit(map, 9);
+            SchemaRegex.SetBit(map, 10);
+            SchemaRegex.SetBit(map, 13);
+            SchemaRegex.SetBit(map, 12);
+            SchemaRegex.SetBit(map, 11);
+        }
+    }
+
+    private static int DecodeEscapeChar(int esc) {
+        if (esc == 110) { return 10; }
+        if (esc == 114) { return 13; }
+        if (esc == 116) { return 9; }
+        if (esc == 102) { return 12; }
+        if (esc == 118) { return 11; }
+        return esc;
+    }
+}

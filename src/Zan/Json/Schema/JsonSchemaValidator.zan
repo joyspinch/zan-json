@@ -1,6 +1,5 @@
 using System;
 using System.Text;
-using Zan.Text.RegularExpressions;
 
 using Zan.Json;
 using Zan.Json.Patch;
@@ -178,8 +177,8 @@ public class JsonSchemaValidator {
                 if ((sm & 2) != 0 && cpLen > node.maxLen) { return false; }
             }
             if ((sm & 4) != 0) {
-                Regex? cp = node.compiledPattern;
-                bool patOk = cp != null ? cp.IsMatch(s) : Regex.IsMatch(s, node.pattern ?? "");
+                SchemaRegex? cp = node.compiledPattern;
+                bool patOk = cp != null ? cp.IsMatch(s) : SchemaRegex.IsMatch(s, node.pattern ?? "");
                 if (!patOk) { return false; }
             }
         } else if (kind == 5 && (flags & 512) != 0) {
@@ -243,10 +242,11 @@ public class JsonSchemaValidator {
                     if (patKeys != null) {
                         int patN = patKeys.Length;
                         int[]? patNodes = node.patNodes;
-                        Regex[]? prs = node.patRegexes;
+                        SchemaRegex?[]? prs = node.patRegexes;
                         if (patNodes != null) {
                             for (int k = 0; k < patN; k = k + 1) {
-                                bool patMatch = (prs != null && prs[k] != null) ? prs[k].IsMatch(key) : Regex.IsMatch(key, patKeys[k]);
+                                SchemaRegex? pr = prs != null ? prs[k] : null;
+                                bool patMatch = pr != null ? pr.IsMatch(key) : SchemaRegex.IsMatch(key, patKeys[k]);
                                 if (patMatch) {
                                     matched = true;
                                     if (!JsonSchemaValidator.CheckNodeFast(nodes, patNodes[k], val, depth + 1)) { return false; }
@@ -582,7 +582,7 @@ public class JsonSchemaValidator {
                     if (v.kind == 3) {
                         string pat = v.strVal != null ? v.strVal : "";
                         node.pattern = pat;
-                        try { node.compiledPattern = Regex.Compile(pat); }
+                        try { node.compiledPattern = SchemaRegex.Compile(pat); }
                         catch (Exception _reEx) { node.compiledPattern = null; }
                         node.strMask = node.strMask | 4;
                         node.flags = node.flags | 128;
@@ -613,12 +613,12 @@ public class JsonSchemaValidator {
                         int pn = v.Count();
                         string[] pks = new string[pn];
                         int[] pns = new int[pn];
-                        Regex[] prs = new Regex[pn];
+                        SchemaRegex?[] prs = new SchemaRegex?[pn];
                         for (int j = 0; j < pn; j = j + 1) {
                             string pk = v.KeyAt(j);
                             pks[j] = pk;
                             pns[j] = this.CompileSubDepth(v.ValAt(j), depth + 1);
-                            try { prs[j] = Regex.Compile(pk); }
+                            try { prs[j] = SchemaRegex.Compile(pk); }
                             catch (Exception _reEx2) { prs[j] = null; }
                         }
                         node.patKeys = pks;
@@ -906,8 +906,8 @@ public class JsonSchemaValidator {
                 }
             }
             if ((sm & 4) != 0) {
-                Regex? cp = node.compiledPattern;
-                bool patOk = cp != null ? cp.IsMatch(s) : Regex.IsMatch(s, node.pattern ?? "");
+                SchemaRegex? cp = node.compiledPattern;
+                bool patOk = cp != null ? cp.IsMatch(s) : SchemaRegex.IsMatch(s, node.pattern ?? "");
                 if (!patOk) {
                     if (fastFail) { return false; }
                     valid = false;
@@ -998,10 +998,11 @@ public class JsonSchemaValidator {
                     if (patKeys != null) {
                         int patN = patKeys.Length;
                         int[]? patNodes = node.patNodes;
-                        Regex[]? prs = node.patRegexes;
+                        SchemaRegex?[]? prs = node.patRegexes;
                         if (patNodes != null) {
                             for (int k = 0; k < patN; k = k + 1) {
-                                bool patMatch = (prs != null && prs[k] != null) ? prs[k].IsMatch(key) : Regex.IsMatch(key, patKeys[k]);
+                                SchemaRegex? pr = prs != null ? prs[k] : null;
+                                bool patMatch = pr != null ? pr.IsMatch(key) : SchemaRegex.IsMatch(key, patKeys[k]);
                                 if (patMatch) {
                                     matched = true;
                                     int pd = this.pathDepth;
