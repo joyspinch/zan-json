@@ -1108,12 +1108,14 @@ public class JsonSchemaValidator {
     }
 
     static long HashString(string s) {
-        long h = -3750763034362895579L;
-        int n = s.Length;
-        for (int i = 0; i < n; i = i + 1) {
-            h = (h ^ (long)(s[i] & 255)) * 1099511628211L;
+        unchecked {
+            long h = -3750763034362895579L;
+            int n = s.Length;
+            for (int i = 0; i < n; i = i + 1) {
+                h = (h ^ (long)(s[i] & 255)) * 1099511628211L;
+            }
+            return h;
         }
-        return h;
     }
 
     static long HashJson(JsonValue v, int depth) {
@@ -1123,17 +1125,18 @@ public class JsonSchemaValidator {
             double d = v.AsDouble(0.0);
             if (d == 0.0) { return 0x404040404040404L; }
             long bits = BitConverter.DoubleToInt64Bits(d);
-            return (bits ^ 0x404040404040404L) * 1099511628211L;
+            return unchecked((bits ^ 0x404040404040404L) * 1099511628211L);
         }
         if (v.kind == 3) {
-            return (JsonSchemaValidator.HashString(v.strVal != null ? v.strVal : "") ^ 0x505050505050505L) * 1099511628211L;
+            return unchecked((JsonSchemaValidator.HashString(v.strVal != null ? v.strVal : "") ^ 0x505050505050505L) * 1099511628211L);
         }
         if (depth > 16) { return 0x606060606060606L; }
         if (v.kind == 4) {
             int n = v.Count();
             long h = 0x707070707070707L ^ (long)n;
             for (int i = 0; i < n; i = i + 1) {
-                h = (h * 1099511628211L) ^ JsonSchemaValidator.HashJson(v.At(i), depth + 1);
+                long ih = JsonSchemaValidator.HashJson(v.At(i), depth + 1);
+                h = unchecked((h * 1099511628211L) ^ ih);
             }
             return h;
         }
@@ -1143,10 +1146,12 @@ public class JsonSchemaValidator {
             for (int i = 0; i < n; i = i + 1) {
                 long kh = JsonSchemaValidator.HashString(v.KeyAt(i));
                 long vh = JsonSchemaValidator.HashJson(v.ValAt(i), depth + 1);
-                long pair = (kh * -7046029254386353131L) ^ (vh * 1099511628211L);
-                acc = acc + pair;
+                unchecked {
+                    long pair = (kh * -7046029254386353131L) ^ (vh * 1099511628211L);
+                    acc = acc + pair;
+                }
             }
-            return (0x808080808080808L ^ (long)n) * 1099511628211L ^ acc;
+            return unchecked((0x808080808080808L ^ (long)n) * 1099511628211L ^ acc);
         }
         return 0L;
     }
@@ -1297,16 +1302,15 @@ public class JsonSchemaValidator {
     static int IndexOf(string s) {
         if (s == null || s.Length == 0) { return -1; }
         int i = 0;
-        int sign = 1;
         int c = s[0] & 255;
-        if (c == 45) { sign = -1; i = 1; }
-        if (i >= s.Length) { return -1; }
-        int v = 0;
+        if (c == 45) { return -1; }
+        long v = 0L;
         for (; i < s.Length; i = i + 1) {
             int d = s[i] & 255;
             if (d < 48 || d > 57) { return -1; }
-            v = v * 10 + (d - 48);
+            v = v * 10L + (long)(d - 48);
+            if (v > 2147483647L) { return -1; }
         }
-        return sign * v;
+        return (int)v;
     }
 }

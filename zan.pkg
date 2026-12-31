@@ -4,4 +4,4 @@ version = "1.0.0"
 description = "JSON contract layer for Zan: zero-dependency high-performance JSON parser, static AOT serializer, JSON Schema validation (draft 2020-12 subset), JSONPath queries and RFC 6902 JSON Patch - pure Zan"
 author = "Zan Team"
 license = "LicenseRef-Zan-MIT-Custom"
-capabilities = ["File"]
+capabilities = ["File", "Native"]
