@@ -1,0 +1,5 @@
+[{"id":1,"name":"alpha"},{"id":2,"name":"beta"},null]
+3|{"id":1,"name":"alpha"}|null
+{"id":7,"extra":["x",true],"rows":[{"ok":1}]}
+7|["x",true]|{"ok":1}
+{"k":{"v":9}}|{"v":9}

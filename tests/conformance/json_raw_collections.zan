@@ -1,0 +1,43 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+
+public class RawHolderDto {
+    public int id = 0;
+    public JsonRaw extra = Json.Raw("null");
+    public List<JsonRaw> rows = new List<JsonRaw>();
+}
+
+public class Program {
+    public static void Main() {
+        try {
+            List<JsonRaw> arr = new List<JsonRaw>();
+            arr.Add(Json.Raw(Json.Obj("id", 1, "name", "alpha")));
+            arr.Add(Json.Raw(Json.Obj("id", 2, "name", "beta")));
+            arr.Add(new JsonRaw(""));
+            string sArr = Json.Serialize<List<JsonRaw>>(arr);
+            Console.WriteLine(sArr);
+
+            List<JsonRaw> backArr = Json.Deserialize<List<JsonRaw>>(sArr);
+            Console.WriteLine(Convert.ToString(backArr.Count) + "|" + backArr[0].Text + "|" + backArr[2].Text);
+
+            RawHolderDto dto = new RawHolderDto();
+            dto.id = 7;
+            dto.extra = Json.Raw("[\"x\",true]");
+            dto.rows.Add(Json.Raw("{\"ok\":1}"));
+            string sDto = Json.Serialize<RawHolderDto>(dto);
+            Console.WriteLine(sDto);
+
+            RawHolderDto backDto = Json.Deserialize<RawHolderDto>(sDto);
+            Console.WriteLine(Convert.ToString(backDto.id) + "|" + backDto.extra.Text + "|" + backDto.rows[0].Text);
+
+            Dict<string, JsonRaw> map = new Dict<string, JsonRaw>();
+            map["k"] = Json.Raw("{\"v\":9}");
+            string sMap = Json.Serialize<Dict<string, JsonRaw>>(map);
+            Dict<string, JsonRaw> backMap = Json.Deserialize<Dict<string, JsonRaw>>(sMap);
+            Console.WriteLine(sMap + "|" + backMap["k"].Text);
+        } catch (Exception ex) {
+            Console.WriteLine("ERR:" + ex.Message);
+        }
+    }
+}

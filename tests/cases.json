@@ -54,6 +54,11 @@
     "out": "tests/conformance/json_number_precision.out",
     "src": "tests/conformance/json_number_precision.zan"
   },
+  "json_raw_collections": {
+    "arc": true,
+    "out": "tests/conformance/json_raw_collections.out",
+    "src": "tests/conformance/json_raw_collections.zan"
+  },
   "json_scoped_scratch": {
     "arc": true,
     "out": "tests/conformance/json_scoped_scratch.out",
